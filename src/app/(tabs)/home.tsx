@@ -7,7 +7,7 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import { TabScreen } from '@/components/ui/TabScreen';
 import { Text } from '@/components/ui/Text';
 import {
-  formatNairaOrDash,
+  formatNaira,
   initialsOf,
   policyStatus,
   premiumLabel,
@@ -15,6 +15,8 @@ import {
   useAppState,
   type Policy,
 } from '@/state/app';
+import { RemoteThumb } from '@/components/ui/RemoteThumb';
+import { formatShortDate } from '@/state/dates';
 import { loadPolicies } from '@/state/policy-service';
 import { EDITORIAL_IMAGES } from '@/theme/imagery';
 import { Image as ExpoImage } from 'expo-image';
@@ -182,7 +184,7 @@ export default function Home() {
             variant="label"
             color="primary"
           >
-            See all
+            {policies.length > 1 ? `See all ${policies.length}` : 'See all'}
           </Text>
         </Pressable>
       </View>
@@ -215,7 +217,10 @@ export default function Home() {
             onAction={() => router.navigate('/insurance')}
           />
         ) : (
-          <ActiveCoverCard policy={policies[0]} />
+          <ActiveCoverCard
+            policy={policies[0]}
+            onPress={() => router.navigate('/policies')}
+          />
         )}
       </View>
 
@@ -260,45 +265,118 @@ export default function Home() {
   );
 }
 
-function ActiveCoverCard({ policy }: { policy: Policy }) {
+/**
+ * The one policy Home leads with.
+ *
+ * It used to headline the sum insured, which the API does not send: the
+ * card showed a large em dash over the words "Cover amount", then "Next
+ * debit —" underneath. Two of its four figures were dashes.
+ *
+ * So the hero is whichever number is actually known — the sum insured for
+ * a policy bought on this device, the premium for one read back from the
+ * server — and the row beneath it carries the payment that really happened
+ * rather than a schedule the response has no field for.
+ */
+function ActiveCoverCard({
+  policy,
+  onPress,
+}: {
+  policy: Policy;
+  onPress: () => void;
+}) {
   const status = policyStatus(policy);
 
+  const hero =
+    policy.coverAmount !== null
+      ? { value: formatNaira(policy.coverAmount), caption: 'Cover amount' }
+      : policy.premiumMonthly !== null
+        ? {
+            value: formatNaira(policy.premiumMonthly),
+            caption: 'Premium a month',
+          }
+        : {
+            value: formatNaira(policy.premiumYearly),
+            caption: 'Premium a year',
+          };
+
+  const paidOn = policy.payment?.paidOn
+    ? formatShortDate(policy.payment.paidOn.slice(0, 10))
+    : null;
+  const startedOn = policy.startedOn
+    ? formatShortDate(policy.startedOn.slice(0, 10))
+    : null;
+
+  // The reference line: the policy number if it has one, else the quote it
+  // came from, with the product code after it when there is room.
+  const reference = [
+    policy.policyNumber || (policy.quoteNumber ? `Quote ${policy.quoteNumber}` : ''),
+    policy.underwriter,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
-    <View style={styles.card}>
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityHint="Opens your policies"
+      accessibilityLabel={`${policy.name}, ${status.label}. ${hero.caption} ${hero.value}.`}
+      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+    >
       <View style={styles.coverTop}>
-        <Text
-          variant="label"
-          color="textMuted"
-        >
-          {policy.name}
-        </Text>
+        <RemoteThumb uri={policy.imageUrl} />
+        <View style={styles.flex}>
+          <Text
+            style={styles.coverName}
+            numberOfLines={2}
+          >
+            {policy.name}
+          </Text>
+          {reference ? (
+            <Text
+              variant="caption"
+              color="textMuted"
+              numberOfLines={1}
+            >
+              {reference}
+            </Text>
+          ) : null}
+        </View>
         <Pill
           label={status.label}
           tone={status.tone}
         />
       </View>
-      <Text variant="policyAmount">{formatNairaOrDash(policy.coverAmount)}</Text>
+
+      <Text
+        variant="policyAmount"
+        style={styles.heroAmount}
+      >
+        {hero.value}
+      </Text>
       <Text
         variant="caption"
         color="textMuted"
-        style={styles.coverMeta}
       >
-        {/* The catalogue carries no underwriter, so most policies have
-            nothing to put after the dot. */}
-        {policy.underwriter
-          ? `Cover amount · ${policy.underwriter}`
-          : 'Cover amount'}
+        {hero.caption}
       </Text>
+
       <View style={styles.coverColumns}>
         <View style={styles.flex}>
           <Text
             color="textFaint"
             style={styles.columnLabel}
           >
-            Next debit
+            {policy.nextDebit ? 'Next debit' : 'Last payment'}
           </Text>
-          <Text style={styles.columnValue}>
-            {policy.nextDebit ?? '—'}
+          <Text
+            style={styles.columnValue}
+            numberOfLines={1}
+          >
+            {policy.nextDebit ??
+              (policy.payment
+                ? `${formatNaira(Math.round(policy.payment.total))}${paidOn ? ` · ${paidOn}` : ''}`
+                : '—')}
           </Text>
         </View>
         <View style={styles.flex}>
@@ -306,12 +384,17 @@ function ActiveCoverCard({ policy }: { policy: Policy }) {
             color="textFaint"
             style={styles.columnLabel}
           >
-            Premium
+            {startedOn ? 'Started' : 'Premium'}
           </Text>
-          <Text style={styles.columnValue}>{premiumLabel(policy)}</Text>
+          <Text
+            style={styles.columnValue}
+            numberOfLines={1}
+          >
+            {startedOn ?? premiumLabel(policy)}
+          </Text>
         </View>
       </View>
-    </View>
+    </Pressable>
   );
 }
 
@@ -412,6 +495,9 @@ const styles = StyleSheet.create({
   },
   skeletonAmount: { marginTop: 14, marginBottom: 18 },
   emptyArt: { alignSelf: 'stretch', marginBottom: 16 },
+  cardPressed: { opacity: 0.9, backgroundColor: colors.canvas },
+  coverName: { fontFamily: fonts.bodySemi, fontSize: 15, lineHeight: 21 },
+  heroAmount: { marginTop: 16 },
   coverTop: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -3,7 +3,6 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
 import { RemoteThumb } from '@/components/ui/RemoteThumb';
 import { Skeleton } from '@/components/ui/Skeleton';
-import { TabScreen } from '@/components/ui/TabScreen';
 import { Text } from '@/components/ui/Text';
 import {
   formatNaira,
@@ -15,11 +14,12 @@ import {
 import type { Mandate } from '@/api/mandates';
 import { formatShortDate } from '@/state/dates';
 import { loadMandates, loadPolicies } from '@/state/policy-service';
-import { colors, fonts, radius } from '@/theme';
+import { colors, fonts, radius, sizes } from '@/theme';
 import Feather from '@expo/vector-icons/Feather';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, StyleSheet, View } from 'react-native';
+import { FlatList, Linking, Pressable, StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 const SEGMENTS = ['Policies', 'Mandates'] as const;
 type Segment = (typeof SEGMENTS)[number];
@@ -57,8 +57,16 @@ export default function Policies() {
       ? void loadPolicies({ force: true })
       : void loadMandates({ force: true });
 
-  return (
-    <TabScreen>
+  /**
+   * The header rides on the list rather than above it.
+   *
+   * This screen used to be a ScrollView with every card mapped into it.
+   * That was fine against fixtures and is not against the real API: this
+   * account holds 95 policies, which is ~1,500 mounted views and every
+   * product image decoded at once. A FlatList renders the few on screen.
+   */
+  const header = (
+    <>
       <Text variant="tabH1">Policies</Text>
 
       <View
@@ -88,7 +96,11 @@ export default function Policies() {
           );
         })}
       </View>
+    </>
+  );
 
+  const body = (
+    <>
       {loading ? (
         <View style={styles.list}>
           <Skeleton
@@ -120,16 +132,7 @@ export default function Policies() {
             title="No mandates yet"
             body="Direct debit mandates you set up at checkout will show up here."
           />
-        ) : (
-          <View style={styles.list}>
-            {mandates.map((mandate) => (
-              <MandateCard
-                key={mandate.id}
-                mandate={mandate}
-              />
-            ))}
-          </View>
-        )
+        ) : null
       ) : policies.length === 0 ? (
         <EmptyState
           art={<EmptyArt icon="file-text" />}
@@ -138,17 +141,48 @@ export default function Policies() {
           actionLabel="Buy insurance"
           onAction={() => router.navigate('/insurance')}
         />
-      ) : (
-        <View style={styles.list}>
-          {policies.map((policy) => (
-            <PolicyCard
-              key={policy.id}
-              policy={policy}
-            />
-          ))}
-        </View>
-      )}
-    </TabScreen>
+      ) : null}
+    </>
+  );
+
+  // Only one of the two is ever non-empty, and `body` covers the loading,
+  // failed and empty cases — so the list is either the rows or nothing.
+  const rows: (Policy | Mandate)[] =
+    loading || failed ? [] : segment === 'Policies' ? policies : mandates;
+
+  return (
+    // No bottom edge: the tab bar already sits on the bottom inset.
+    <SafeAreaView
+      style={styles.screen}
+      edges={['top']}
+    >
+      <FlatList
+        data={rows}
+        keyExtractor={(item) => String(item.id)}
+        renderItem={({ item }) =>
+          // `policyNumber` exists only on a Policy, so it is the discriminant
+          // between the two row shapes this list carries.
+          'policyNumber' in item ? (
+            <PolicyCard policy={item} />
+          ) : (
+            <MandateCard mandate={item} />
+          )
+        }
+        ListHeaderComponent={
+          <>
+            {header}
+            {body}
+          </>
+        }
+        contentContainerStyle={styles.content}
+        ItemSeparatorComponent={() => <View style={styles.separator} />}
+        showsVerticalScrollIndicator={false}
+        // Cards are tall and image-backed, so keep the mounted window small.
+        initialNumToRender={6}
+        windowSize={7}
+        removeClippedSubviews
+      />
+    </SafeAreaView>
   );
 }
 
@@ -328,6 +362,13 @@ function Field({ label, value }: { label: string; value: string }) {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  screen: { flex: 1, backgroundColor: colors.canvas },
+  content: {
+    paddingHorizontal: sizes.screenPaddingFlow,
+    paddingTop: 12,
+    paddingBottom: 20,
+  },
+  separator: { height: 12 },
   pressed: { opacity: 0.6 },
   segmented: {
     flexDirection: 'row',
