@@ -1,12 +1,14 @@
 import { File } from 'expo-file-system';
 import { messageFor } from '@/api/errors';
 import {
+  fetchKycFields,
   resolveAccount,
   saveDocument,
   saveEmployer,
   saveMedicals,
   verifyBvnNumber,
 } from '@/api/kyc';
+import { peekUserId } from '@/api/tokens';
 import {
   readKyc,
   setKyc,
@@ -237,4 +239,37 @@ export async function submitKycForReview(): Promise<
  */
 export function simulateApproval() {
   setKyc({ status: 'approved', currentStep: APPROVED_KYC_STEP });
+}
+
+/**
+ * Fetches why a rejected application was turned down.
+ *
+ * The overall status comes from the profile, which says *that* it was
+ * rejected but not why. Kyc/GetAllByUserId carries a row per section, and a
+ * rejected row's `description` is the reason, so this joins up whatever the
+ * reviewer wrote.
+ *
+ * Failure is silent on purpose: the screen already says the application was
+ * rejected, and an error about fetching the reason on top of that helps
+ * nobody.
+ */
+export async function loadRejectionReason(): Promise<void> {
+  const userId = peekUserId();
+  if (userId === null) return;
+
+  try {
+    const fields = await fetchKycFields(userId);
+    const reasons = fields
+      .filter((field) => field.status === 'Rejected' && field.description)
+      .map((field) => {
+        const section = field.name?.trim() || field.kycField?.trim();
+        return section
+          ? `${section}: ${field.description!.trim()}`
+          : field.description!.trim();
+      });
+
+    setKyc({ rejectionReason: reasons.length ? reasons.join('\n\n') : null });
+  } catch {
+    // Nothing to add beyond the rejection itself.
+  }
 }

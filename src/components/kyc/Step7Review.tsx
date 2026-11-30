@@ -1,11 +1,76 @@
 import { Text } from '@/components/ui/Text';
 import { Toggle } from '@/components/ui/Toggle';
 import { setKyc, useAppState } from '@/state/app';
+import { loadRejectionReason } from '@/state/kyc-service';
 import { colors, fonts, radius } from '@/theme';
 import Feather from '@expo/vector-icons/Feather';
+import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+/**
+ * What the backend did with the application.
+ *
+ * This step is a status report, not a form, and it has two outcomes. It used
+ * to render only the waiting one, so a user whose KYC had been *rejected*
+ * was told it was under review — the one thing that was certainly untrue.
+ */
 export function Step7Review() {
+  const status = useAppState((state) => state.kyc.status);
+
+  if (status === 'rejected') return <Rejected />;
+  return <AwaitingReview />;
+}
+
+function Rejected() {
+  const reason = useAppState((state) => state.kyc.rejectionReason);
+
+  // The profile says it was rejected; the reason lives per-section, so it is
+  // only worth a request once we know there is a rejection to explain.
+  useEffect(() => {
+    void loadRejectionReason();
+  }, []);
+
+  return (
+    <View style={styles.body}>
+      <View style={[styles.clock, styles.rejectedIcon]}>
+        <Feather
+          name="alert-circle"
+          size={34}
+          color={colors.danger}
+        />
+      </View>
+
+      <Text
+        variant="stepH1"
+        style={styles.title}
+      >
+        We couldn&apos;t verify you
+      </Text>
+      <Text
+        variant="bodySm"
+        color="textMuted"
+        style={styles.copy}
+      >
+        {reason
+          ? 'Your application was turned down for the reason below. Correct it and send it again.'
+          : 'Your application was turned down. Check your details and send it again — if it keeps failing, our support team can tell you why.'}
+      </Text>
+
+      {reason ? (
+        <View style={styles.reason}>
+          <Text
+            variant="bodySm"
+            style={styles.reasonText}
+          >
+            {reason}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function AwaitingReview() {
   const notificationsOptIn = useAppState(
     (state) => state.kyc.notificationsOptIn
   );
@@ -67,6 +132,16 @@ export function Step7Review() {
 
 const styles = StyleSheet.create({
   body: { paddingTop: 40, alignItems: 'center' },
+  rejectedIcon: { backgroundColor: colors.field },
+  reason: {
+    alignSelf: 'stretch',
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.card,
+    backgroundColor: colors.field,
+    padding: 16,
+  },
+  reasonText: { lineHeight: 21 },
   clock: {
     width: 84,
     height: 84,

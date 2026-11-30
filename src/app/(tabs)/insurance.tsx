@@ -1,9 +1,11 @@
-import { Placeholder } from '@/components/ui/Placeholder';
 import { TabScreen } from '@/components/ui/TabScreen';
 import { Text } from '@/components/ui/Text';
 import { useAppState } from '@/state/app';
+import { categoryImage, loadCategories, useCatalogue } from '@/state/buy-service';
 import { colors, fonts, radius } from '@/theme';
+import { Image as ExpoImage } from 'expo-image';
 import { useRouter } from 'expo-router';
+import { useEffect } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 const CATEGORIES = [
@@ -26,6 +28,15 @@ const ROWS = Array.from(
 export default function Insurance() {
   const router = useRouter();
   const kycStatus = useAppState((state) => state.kyc.status);
+
+  // Subscribed, because the artwork arrives with the catalogue: the tiles
+  // render on the bundled fallbacks and swap to the backend's own images
+  // for the four categories it has.
+  useCatalogue((c) => c.categoryImages);
+
+  useEffect(() => {
+    void loadCategories();
+  }, []);
 
   const openCategory = (categoryId: string) => {
     // Gate rule: no purchase flow may start until KYC is approved.
@@ -64,9 +75,15 @@ export default function Insurance() {
                 accessibilityRole="button"
                 accessibilityLabel={`${category.name}. ${category.descriptor}`}
               >
-                <Placeholder
-                  height={56}
-                  radius={radius.tile}
+                <ExpoImage
+                  source={categoryImage(category.id)}
+                  style={styles.art}
+                  contentFit="cover"
+                  transition={160}
+                  // The tile has its own background, so a slow image fades
+                  // in over the card rather than over a hole in the layout.
+                  placeholderContentFit="cover"
+                  accessible={false}
                 />
                 <Text style={styles.name}>{category.name}</Text>
                 <Text
@@ -89,6 +106,12 @@ const styles = StyleSheet.create({
   sub: { marginTop: 6, marginBottom: 20 },
   grid: { gap: 12 },
   row: { flexDirection: 'row', gap: 12 },
+  art: {
+    width: '100%',
+    height: 76,
+    borderRadius: radius.tile,
+    backgroundColor: colors.field,
+  },
   tile: {
     flex: 1,
     padding: 16,

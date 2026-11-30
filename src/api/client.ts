@@ -126,8 +126,19 @@ export async function request<T>(
   const response = await send(path, options);
   const body = (await readBody(response)) as AbpEnvelope<T> | null;
 
-  if (response.status === 401 || response.status === 403) {
+  if (response.status === 401) {
     return endSession(abpMessage(body?.error), response.status);
+  }
+
+  // A 403 is NOT a dead session, and treating it as one signed people out:
+  // opening Beneficiaries called an admin-only endpoint, ABP answered 403,
+  // and the app threw away a perfectly good token and bounced the user to
+  // the login screen. The session stays; the caller deals with the refusal.
+  if (response.status === 403) {
+    throw new ApiError('forbidden', abpMessage(body?.error), {
+      status: response.status,
+      code: body?.error?.code != null ? String(body.error.code) : null,
+    });
   }
 
   // The envelope's own auth flag, which ABP sets on a 200 as well.

@@ -8,7 +8,7 @@ import {
   persistBiometricEnabled,
   persistSeenIntro,
 } from './preferences';
-import { setAppState } from './app';
+import { applyKycStatus, setAppState } from './app';
 
 export type SessionStatus =
   /** Reading the keychain on boot; nothing should render over this. */
@@ -99,6 +99,11 @@ async function loadProfile() {
         email: profile.email,
       },
     });
+    // The profile carries kycStatus, so the one request the app already
+    // makes on boot is enough to know where this user's verification
+    // actually stands. Before this, the wizard ran on a seeded step number
+    // that belonged to nobody.
+    applyKycStatus(profile.kycStatus);
   } catch {
     // Left as-is; the request layer has already handled a dead session.
   }

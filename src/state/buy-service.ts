@@ -19,6 +19,7 @@ import {
 import { CHANNELS } from '@/api/buy';
 import { IS_API_CONFIGURED } from '@/api/config';
 import { peekUserId } from '@/api/tokens';
+import { CATEGORY_IMAGES } from '@/theme/imagery';
 import { Platform } from 'react-native';
 import { useSyncExternalStore } from 'react';
 
@@ -303,6 +304,13 @@ type Catalogue = {
   travelCountries: Record<string, CountryOption[]>;
   /** Household items a home policy can itemise. */
   appliances: string[];
+  /**
+   * Artwork per route slug, from the category's own `imageUrl`.
+   *
+   * The catalogue has carried this all along and the tiles ignored it,
+   * showing a grey placeholder instead.
+   */
+  categoryImages: Record<string, string>;
 };
 
 let catalogue: Catalogue = {
@@ -311,6 +319,7 @@ let catalogue: Catalogue = {
   models: {},
   travelCountries: {},
   appliances: [],
+  categoryImages: {},
 };
 
 const listeners = new Set<() => void>();
@@ -373,29 +382,20 @@ function toProduct(product: ApiProduct, categoryId: string): Product {
  * "motor" should find either "Motor" or a code like "MOT".
  */
 async function resolveCategoryId(slug: string): Promise<number | undefined> {
-  if (categoryIds === null) {
-    try {
-      const categories = await fetchCategories();
-      categoryIds = {};
-      for (const category of categories) {
-        for (const key of [category.name, category.code]) {
-          if (key) categoryIds[normalise(key)] = category.id;
-        }
-      }
-    } catch {
-      categoryIds = {};
-    }
-  }
+  await loadCategories();
+
+  // loadCategories always leaves this set, even when the request failed.
+  const ids = categoryIds ?? {};
 
   const wanted = normalise(slug);
-  const exact = categoryIds[wanted];
+  const exact = ids[wanted];
   if (exact !== undefined) return exact;
 
   // "health" against "healthlife": a prefix match is the common case.
-  const key = Object.keys(categoryIds).find(
+  const key = Object.keys(ids).find(
     (candidate) => candidate.startsWith(wanted) || wanted.startsWith(candidate)
   );
-  return key ? categoryIds[key] : undefined;
+  return key ? ids[key] : undefined;
 }
 
 function normalise(value: string): string {
@@ -404,6 +404,39 @@ function normalise(value: string): string {
 
 /** Resolved once per launch; the category list does not change mid-session. */
 let categoryIds: Record<string, number> | null = null;
+
+/**
+ * Reads Category/GetAllCategories once, keeping both what the slugs resolve
+ * to and the artwork each category carries.
+ *
+ * Exported because the Insurance tab needs the images without wanting any
+ * products: it renders six tiles before the user has picked one.
+ */
+export async function loadCategories(): Promise<void> {
+  if (categoryIds !== null) return;
+
+  try {
+    const categories = await fetchCategories();
+    categoryIds = {};
+    const images: Record<string, string> = {};
+
+    for (const category of categories) {
+      for (const key of [category.name, category.code]) {
+        if (key) categoryIds[normalise(key)] = category.id;
+      }
+      // Keyed the same way a slug is matched, so a tile can find its
+      // picture without a second pass over the list.
+      if (category.imageUrl && category.name) {
+        images[normalise(category.name)] = category.imageUrl;
+      }
+    }
+
+    catalogue.categoryImages = images;
+    emitCatalogue();
+  } catch {
+    categoryIds = {};
+  }
+}
 
 /**
  * Slugs that have no category of their own on the backend.
@@ -633,6 +666,23 @@ export function travelCountriesFor(
 ): CountryOption[] {
   if (!productId) return EMPTY_COUNTRIES;
   return catalogue.travelCountries[productId] ?? EMPTY_COUNTRIES;
+}
+
+/**
+ * The picture for a tile.
+ *
+ * The backend's own image wins; the bundled fallback covers Savings and
+ * Education, which have no category of their own, and any category whose
+ * `imageUrl` is empty.
+ */
+export function categoryImage(slug: string): string | undefined {
+  const wanted = normalise(slug);
+  const fromApi = Object.keys(catalogue.categoryImages).find(
+    (key) => key.startsWith(wanted) || wanted.startsWith(key)
+  );
+  return fromApi
+    ? catalogue.categoryImages[fromApi]
+    : CATEGORY_IMAGES[slug];
 }
 
 export function applianceNames(): string[] {
@@ -1070,12 +1120,19 @@ function recordPolicy(
     id: result.quoteId,
     name: product.name,
     underwriter: product.underwriter,
+    // Just paid for, so the insurer has it even if the certificate is still
+    // being generated.
+    status: 'PaymentCompleted',
+    premiumYearly: result.premiumYearly,
     policyNumber:
       result.quoteId ||
       // Only reached offline, where there is no insurer reference to show.
       `PRM/${product.code || 'GEN'}/${start.getFullYear()}/${reference()}`,
     coverAmount,
-    premiumMonthly: result.premiumMonthly,
+    // Known here, unlike a policy read back from the API, because this
+    // device just chose the frequency.
+    premiumMonthly:
+      frequency === 'monthly' ? result.premiumMonthly : null,
     nextDebit: formatShortDate(toIsoDate(nextDebit)) ?? '',
     expires: formatShortDate(toIsoDate(expires)) ?? '',
     documentUrl,

@@ -1,5 +1,6 @@
 import { FlowHeader } from '@/components/buy/FlowHeader';
 import { kycHref } from '@/components/kyc/navigation';
+import { EmptyArt } from '@/components/ui/EmptyArt';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
 import { Text } from '@/components/ui/Text';
@@ -64,6 +65,12 @@ export default function ProductList() {
       >
         {isGated ? (
           <EmptyState
+            art={
+              <EmptyArt
+                icon="lock"
+                tone="accent"
+              />
+            }
             title="Finish KYC to buy cover"
             body={`Regulation requires us to verify your identity before a policy can be issued. You're on step ${kyc.currentStep} of ${KYC_STEPS.length}.`}
             actionLabel="Continue KYC"
@@ -71,6 +78,7 @@ export default function ProductList() {
           />
         ) : products.length === 0 ? (
           <EmptyState
+            art={<EmptyArt icon="clock" />}
             title={`${title} cover is on the way`}
             body="We're still signing underwriters for this category. Try another one in the meantime."
             actionLabel="Browse other cover"

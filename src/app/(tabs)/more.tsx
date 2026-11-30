@@ -6,6 +6,7 @@ import { Text } from '@/components/ui/Text';
 import { initialsOf, KYC_STEPS, useAppState } from '@/state/app';
 import { signOut } from '@/state/session';
 import { colors, fonts, radius } from '@/theme';
+import Feather from '@expo/vector-icons/Feather';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -17,17 +18,21 @@ export default function More() {
 
   const fullName = `${user.firstName} ${user.lastName}`;
 
-  // TODO: Beneficiaries, Notifications, Security and Support have no designs
-  // in this batch, so they are inert rows for now.
   const rows: { label: string; onPress?: () => void; danger?: boolean }[] = [
     {
       label: 'Verifications',
       onPress: () => router.push(kycHref(kyc.currentStep)),
     },
-    { label: 'Beneficiaries' },
-    { label: 'Notifications' },
-    { label: 'Security' },
-    { label: 'Support' },
+    {
+      label: 'Beneficiaries',
+      onPress: () => router.push('/more/beneficiaries'),
+    },
+    {
+      label: 'Notifications',
+      onPress: () => router.push('/more/notifications'),
+    },
+    { label: 'Security', onPress: () => router.push('/more/security') },
+    { label: 'Support', onPress: () => router.push('/more/support') },
     {
       label: 'Log out',
       danger: true,
@@ -70,6 +75,16 @@ export default function More() {
         </View>
         {kyc.status === 'approved' ? (
           <Pill label="Verified" />
+        ) : kyc.status === 'rejected' ? (
+          <Pill
+            label="KYC rejected"
+            tone="neutral"
+          />
+        ) : kyc.status === 'in_review' ? (
+          <Pill
+            label="In review"
+            tone="accent"
+          />
         ) : (
           <Pill
             label={`KYC ${kyc.currentStep}/${KYC_STEPS.length}`}
@@ -92,10 +107,17 @@ export default function More() {
           >
             <Text
               color={row.danger ? 'danger' : 'ink'}
-              style={styles.rowLabel}
+              style={[styles.rowLabel, styles.flex]}
             >
               {row.label}
             </Text>
+            {row.danger ? null : (
+              <Feather
+                name="chevron-right"
+                size={18}
+                color={colors.textFaint}
+              />
+            )}
           </Pressable>
         ))}
       </View>
@@ -142,7 +164,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     overflow: 'hidden',
   },
-  row: { padding: 16 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
   rowDivider: { borderTopWidth: 1, borderTopColor: colors.border },
   rowLabel: { fontFamily: fonts.bodyMedium, fontSize: 15, lineHeight: 21 },
   version: { fontSize: 11, lineHeight: 15, textAlign: 'center', marginTop: 16 },

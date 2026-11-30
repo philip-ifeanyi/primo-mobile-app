@@ -1,23 +1,27 @@
 import { kycHref } from '@/components/kyc/navigation';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
-import { Placeholder } from '@/components/ui/Placeholder';
 import { ProgressBar } from '@/components/ui/ProgressBar';
+import { EmptyArt } from '@/components/ui/EmptyArt';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { TabScreen } from '@/components/ui/TabScreen';
 import { Text } from '@/components/ui/Text';
 import {
-  formatNaira,
   formatNairaOrDash,
   initialsOf,
+  policyStatus,
+  premiumLabel,
   KYC_STEPS,
   useAppState,
   type Policy,
 } from '@/state/app';
+import { loadPolicies } from '@/state/policy-service';
+import { EDITORIAL_IMAGES } from '@/theme/imagery';
+import { Image as ExpoImage } from 'expo-image';
 import { colors, fonts, radius, sizes } from '@/theme';
 import Feather from '@expo/vector-icons/Feather';
 import { useRouter, type Href } from 'expo-router';
-import { type ComponentProps, useEffect, useState } from 'react';
+import { type ComponentProps, useEffect } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 const QUICK_ACTIONS: {
@@ -31,8 +35,16 @@ const QUICK_ACTIONS: {
 ];
 
 const TIPS = [
-  { title: 'What third-party cover actually pays for', readTime: '4 min read' },
-  { title: 'Why your BVN speeds up every claim', readTime: '3 min read' },
+  {
+    title: 'What third-party cover actually pays for',
+    readTime: '4 min read',
+    image: EDITORIAL_IMAGES.thirdParty,
+  },
+  {
+    title: 'Why your BVN speeds up every claim',
+    readTime: '3 min read',
+    image: EDITORIAL_IMAGES.bvn,
+  },
 ];
 
 function greetingFor(hour: number) {
@@ -47,12 +59,14 @@ export default function Home() {
   const kyc = useAppState((state) => state.kyc);
   const policies = useAppState((state) => state.policies);
 
-  // Stands in for the policies query: the skeleton shows until it "resolves".
-  const [loading, setLoading] = useState(true);
+  const policiesStatus = useAppState((state) => state.policiesStatus);
+
+  // Was a 1100ms timer pretending to be this request. It is a real one now.
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 1100);
-    return () => clearTimeout(timer);
+    void loadPolicies();
   }, []);
+
+  const loading = policiesStatus === 'idle' || policiesStatus === 'loading';
 
   const fullName = `${user.firstName} ${user.lastName}`;
 
@@ -194,17 +208,9 @@ export default function Home() {
           </View>
         ) : policies.length === 0 ? (
           <EmptyState
-            art={
-              <View style={styles.emptyArt}>
-                <Placeholder
-                  height={88}
-                  radius={radius.input}
-                  caption="empty-state illustration"
-                />
-              </View>
-            }
+            art={<EmptyArt icon="shield" />}
             title="You're not covered yet"
-            body="Motor cover starts from ₦18,500 a year."
+            body="Pick a category and get a priced quote in a couple of minutes."
             actionLabel="Browse cover"
             onAction={() => router.navigate('/insurance')}
           />
@@ -231,9 +237,12 @@ export default function Home() {
             key={tip.title}
             style={styles.tip}
           >
-            <Placeholder
-              height={94}
-              caption="editorial image"
+            <ExpoImage
+              source={tip.image}
+              style={styles.tipArt}
+              contentFit="cover"
+              transition={160}
+              accessible={false}
             />
             <View style={styles.tipBody}>
               <Text style={styles.tipTitle}>{tip.title}</Text>
@@ -252,6 +261,8 @@ export default function Home() {
 }
 
 function ActiveCoverCard({ policy }: { policy: Policy }) {
+  const status = policyStatus(policy);
+
   return (
     <View style={styles.card}>
       <View style={styles.coverTop}>
@@ -261,7 +272,10 @@ function ActiveCoverCard({ policy }: { policy: Policy }) {
         >
           {policy.name}
         </Text>
-        <Pill label="Active" />
+        <Pill
+          label={status.label}
+          tone={status.tone}
+        />
       </View>
       <Text variant="policyAmount">{formatNairaOrDash(policy.coverAmount)}</Text>
       <Text
@@ -269,7 +283,11 @@ function ActiveCoverCard({ policy }: { policy: Policy }) {
         color="textMuted"
         style={styles.coverMeta}
       >
-        Cover amount · {policy.underwriter}
+        {/* The catalogue carries no underwriter, so most policies have
+            nothing to put after the dot. */}
+        {policy.underwriter
+          ? `Cover amount · ${policy.underwriter}`
+          : 'Cover amount'}
       </Text>
       <View style={styles.coverColumns}>
         <View style={styles.flex}>
@@ -279,7 +297,9 @@ function ActiveCoverCard({ policy }: { policy: Policy }) {
           >
             Next debit
           </Text>
-          <Text style={styles.columnValue}>{policy.nextDebit}</Text>
+          <Text style={styles.columnValue}>
+            {policy.nextDebit ?? '—'}
+          </Text>
         </View>
         <View style={styles.flex}>
           <Text
@@ -288,9 +308,7 @@ function ActiveCoverCard({ policy }: { policy: Policy }) {
           >
             Premium
           </Text>
-          <Text style={styles.columnValue}>
-            {formatNaira(policy.premiumMonthly)} / mo
-          </Text>
+          <Text style={styles.columnValue}>{premiumLabel(policy)}</Text>
         </View>
       </View>
     </View>
@@ -424,6 +442,11 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.surface,
     overflow: 'hidden',
+  },
+  tipArt: {
+    width: '100%',
+    height: 94,
+    backgroundColor: colors.field,
   },
   tipBody: { paddingTop: 12, paddingHorizontal: 14, paddingBottom: 16 },
   tipTitle: { fontFamily: fonts.bodySemi, fontSize: 14, lineHeight: 19 },

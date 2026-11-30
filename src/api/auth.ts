@@ -1,4 +1,5 @@
 import { request } from './client';
+import { kycStatusName, type KycStatusName } from './kyc';
 import { IS_API_CONFIGURED, TENANT_ID } from './config';
 import { ApiError } from './errors';
 import type { Tokens } from './tokens';
@@ -35,6 +36,14 @@ export type Profile = {
   firstName: string;
   lastName: string;
   email: string;
+  /**
+   * Where the backend says this user's KYC stands.
+   *
+   * Null when the server sent nothing recognisable, which the caller must
+   * treat as "unknown" rather than "not started" — overwriting real progress
+   * with a guess would send a verified user back to step one.
+   */
+  kycStatus: KycStatusName | null;
 };
 
 const wait = (ms: number) =>
@@ -57,6 +66,8 @@ type ProfileResult = {
   emailAddress?: string;
   userName?: string;
   phoneNumber?: string;
+  /** ABP KycStatuses; see api/kyc.ts. */
+  kycStatus?: number | string | null;
 };
 
 function toTokens(result: AuthenticateResult): Tokens {
@@ -135,6 +146,7 @@ export async function getProfile(): Promise<Profile> {
       firstName: 'Adaeze',
       lastName: 'Okonkwo',
       email: 'adaeze.okonkwo@gmail.com',
+      kycStatus: 'PendingBvnInfo',
     };
   }
 
@@ -146,7 +158,33 @@ export async function getProfile(): Promise<Profile> {
     firstName: result.name ?? '',
     lastName: result.surname ?? '',
     email: result.emailAddress ?? '',
+    kycStatus: kycStatusName(result.kycStatus),
   };
+}
+
+/**
+ * POST services/app/Profile/ChangePassword
+ *
+ * ABP checks the current password server-side and answers with its own
+ * message when it is wrong, so there is nothing to validate here beyond the
+ * new one being present.
+ */
+export async function changePassword(input: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<void> {
+  if (!IS_API_CONFIGURED) {
+    await wait(600);
+    return;
+  }
+
+  await request<void>('/services/app/Profile/ChangePassword', {
+    method: 'POST',
+    body: {
+      currentPassword: input.currentPassword,
+      newPassword: input.newPassword,
+    },
+  });
 }
 
 /** POST services/app/Profile/SendVerificationSms — needs a bearer token. */

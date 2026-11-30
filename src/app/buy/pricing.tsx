@@ -1,5 +1,6 @@
 import { FlowHeader } from '@/components/buy/FlowHeader';
 import { Loading } from '@/components/buy/Loading';
+import { EmptyArt } from '@/components/ui/EmptyArt';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { messageFor } from '@/api/errors';
 import { useAppState } from '@/state/app';
@@ -60,6 +61,12 @@ export default function Pricing() {
           />
           <View style={styles.errorBody}>
             <EmptyState
+              art={
+                <EmptyArt
+                  icon="alert-circle"
+                  tone="danger"
+                />
+              }
               title="We couldn't price that"
               body={error}
               actionLabel="Try again"

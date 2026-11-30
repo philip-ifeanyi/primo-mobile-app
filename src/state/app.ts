@@ -1,4 +1,5 @@
-import type { DocumentTypeName } from '../api/kyc';
+import type { DocumentTypeName, KycStatusName } from '../api/kyc';
+import type { PolicyStatusName } from '../api/policies';
 
 import { useSyncExternalStore } from 'react';
 
@@ -22,6 +23,7 @@ export const APPROVED_KYC_STEP = 8;
 export type Policy = {
   id: string;
   name: string;
+  /** Blank for a policy from the API: the catalogue carries no underwriter. */
   underwriter: string;
   policyNumber: string;
   /**
@@ -30,9 +32,21 @@ export type Policy = {
    * customer gives — so anything showing this must handle its absence.
    */
   coverAmount: number | null;
-  premiumMonthly: number;
-  nextDebit: string;
-  expires: string;
+  /** The premium for the whole term, which is what the insurer quotes. */
+  premiumYearly: number;
+  /**
+   * Null for a policy read back from UserProduct/GetAll.
+   *
+   * The response says what was paid but not how it is being paid, so a
+   * monthly figure there would be a division we invented. It is only known
+   * for a policy this device just bought on a monthly plan.
+   */
+  premiumMonthly: number | null;
+  /** Both null from the API: UserProductDto carries no schedule or expiry. */
+  nextDebit: string | null;
+  expires: string | null;
+  /** Where the policy stands with the insurer. Null if unrecognised. */
+  status: PolicyStatusName | null;
   /**
    * The certificate PDF, as returned by Insurance/GeneratePolicyDocument.
    * Null for a policy issued offline against the fixtures, so anything that
@@ -113,7 +127,13 @@ export type KycDocument = {
 export type KycState = {
   /** 1-8. */
   currentStep: number;
-  status: 'incomplete' | 'in_review' | 'approved';
+  /**
+   * `rejected` is a real backend state (KycStatuses.Rejected) that the app
+   * previously had no room for, so a rejected application rendered the
+   * "we're reviewing your details" screen — telling the user the opposite of
+   * what had happened.
+   */
+  status: 'incomplete' | 'in_review' | 'approved' | 'rejected';
   details: KycDetails;
   bank: KycBank;
   bvn: KycBvn;
@@ -121,6 +141,14 @@ export type KycState = {
   medical: MedicalAnswer[];
   document: KycDocument;
   notificationsOptIn: boolean;
+  /**
+   * Why the application was turned down, when the backend says so.
+   *
+   * Null covers both "not rejected" and "rejected but the server gave no
+   * reason", and the screen words those the same way — there is nothing
+   * useful to tell the user apart from who to ask.
+   */
+  rejectionReason: string | null;
 };
 
 export type Vehicle = {
@@ -345,6 +373,9 @@ type AppState = {
   kyc: KycState;
   quote: QuoteState;
   policies: Policy[];
+  /** Whether UserProduct/GetAll has been read yet, so lists can tell an
+   *  empty account apart from one that has not loaded. */
+  policiesStatus: 'idle' | 'loading' | 'ready' | 'error';
   referrals: {
     code: string;
     stats: { total: number; pending: number; paid: string };
@@ -370,20 +401,26 @@ let state: AppState = {
     email: 'adaeze.okonkwo@gmail.com',
   },
   kyc: {
-    currentStep: 3,
+    // Step 1 until the server says otherwise. `applyKycStatus` overwrites
+    // this from the profile as soon as it lands; starting further in would
+    // flash a progress figure that was never this user's.
+    currentStep: FIRST_KYC_STEP,
     status: 'incomplete',
     details: {
-      firstName: 'Adaeze',
-      surname: 'Okonkwo',
-      dateOfBirth: '1994-03-14',
-      username: 'adaeze',
+      firstName: '',
+      surname: '',
+      dateOfBirth: null,
+      username: '',
     },
+    // Blank, not sample data. These used to be seeded with a name and
+    // account number from the design handoff, which a real signed-in user
+    // would have seen presented as their own verified bank details.
     bank: {
-      bankCode: '058',
-      bankName: 'Guaranty Trust Bank',
-      nuban: '0123456789',
-      status: 'done',
-      accountName: 'ADAEZE C. OKONKWO',
+      bankCode: null,
+      bankName: null,
+      nuban: '',
+      status: 'idle',
+      accountName: null,
       error: null,
     },
     bvn: { number: '', status: 'idle', matchedName: null, error: null },
@@ -403,9 +440,11 @@ let state: AppState = {
       docType: 'NationalId',
     },
     notificationsOptIn: true,
+    rejectionReason: null,
   },
   quote: blankQuote(),
   policies: [],
+  policiesStatus: 'idle',
   referrals: {
     code: 'ADA-7K2M',
     stats: { total: 7, pending: 2, paid: '₦10k' },
@@ -487,6 +526,49 @@ export function setMedicalAnswer(index: number, patch: Partial<MedicalAnswer>) {
  */
 export function advanceKycProgress(step: number) {
   if (step > state.kyc.currentStep) setKyc({ currentStep: step });
+}
+
+/**
+ * Where each backend status puts the user in the wizard.
+ *
+ * Every "Pending" value names the section the server is still waiting for,
+ * so the mapping is the status itself rather than an interpretation of it.
+ * Rejected lands on the review step, which renders a rejection rather than
+ * a progress report.
+ */
+const KYC_STATUS_STEPS: Record<
+  KycStatusName,
+  { step: number; status: KycState['status'] }
+> = {
+  NewlyRegistered: { step: 1, status: 'incomplete' },
+  PendingUserInfo: { step: 1, status: 'incomplete' },
+  PendingAccountInfo: { step: 2, status: 'incomplete' },
+  PendingBvnInfo: { step: 3, status: 'incomplete' },
+  PendingEmployerInfo: { step: 4, status: 'incomplete' },
+  PendingMedicalInfo: { step: 5, status: 'incomplete' },
+  PendingIdentificationUpload: { step: 6, status: 'incomplete' },
+  PendingReview: { step: REVIEW_KYC_STEP, status: 'in_review' },
+  Rejected: { step: REVIEW_KYC_STEP, status: 'rejected' },
+  Approved: { step: APPROVED_KYC_STEP, status: 'approved' },
+};
+
+/**
+ * Adopts the KYC status the server reported for this user.
+ *
+ * The server is the authority here, so this sets the step outright rather
+ * than going through `advanceKycProgress` — if the backend says a section is
+ * still outstanding, that is where the user belongs, even if the device
+ * remembers getting further.
+ *
+ * A null status means the server sent nothing we recognise. That leaves the
+ * local progress untouched: overwriting it with a default would send a
+ * verified user back to step one on a bad deploy.
+ */
+export function applyKycStatus(name: KycStatusName | null) {
+  if (!name) return;
+  const next = KYC_STATUS_STEPS[name];
+  if (!next) return;
+  setKyc({ currentStep: next.step, status: next.status });
 }
 
 export function readQuote(): QuoteState {
@@ -572,6 +654,21 @@ export function clearQuote() {
   setQuote(blankQuote());
 }
 
+/** Replaces the list with what the server holds. */
+export function setPolicies(policies: Policy[]) {
+  state = { ...state, policies, policiesStatus: 'ready' };
+  emit();
+}
+
+export function setPoliciesStatus(status: AppState['policiesStatus']) {
+  state = { ...state, policiesStatus: status };
+  emit();
+}
+
+export function readPoliciesStatus() {
+  return state.policiesStatus;
+}
+
 export function addPolicy(policy: Policy) {
   state = { ...state, policies: [policy, ...state.policies] };
   emit();
@@ -589,6 +686,43 @@ export function initialsOf(name: string) {
 /** 4200000 -> "₦4,200,000". Regex rather than Intl so it never depends on the JS engine's locale data. */
 export function formatNaira(amount: number) {
   return `₦${String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
+}
+
+/**
+ * How a policy's status reads on a card, and in what colour.
+ *
+ * The cards used to print a hardcoded "Active" on every policy, including
+ * one whose payment had failed. PolicyStatus has four values and they mean
+ * different things to the holder, so all four are shown.
+ */
+export function policyStatus(policy: Policy): {
+  label: string;
+  tone: 'success' | 'accent' | 'neutral';
+} {
+  switch (policy.status) {
+    case 'PolicyIssued':
+      return { label: 'Active', tone: 'success' };
+    case 'PaymentCompleted':
+      return { label: 'Being issued', tone: 'accent' };
+    case 'PendingPayment':
+      return { label: 'Unpaid', tone: 'accent' };
+    case 'Failed':
+      return { label: 'Failed', tone: 'neutral' };
+    default:
+      return { label: 'Pending', tone: 'neutral' };
+  }
+}
+
+/**
+ * The premium, at the cadence we actually know.
+ *
+ * Monthly only when this device set up the monthly plan; otherwise the term
+ * premium, because UserProduct/GetAll says what was paid but not how.
+ */
+export function premiumLabel(policy: Policy): string {
+  return policy.premiumMonthly !== null
+    ? `${formatNaira(policy.premiumMonthly)} / mo`
+    : `${formatNaira(policy.premiumYearly)} / yr`;
 }
 
 /** Same, but an em dash for an amount that genuinely does not exist. */

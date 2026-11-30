@@ -15,10 +15,22 @@ type ToggleProps = {
   value: boolean;
   onChange: (next: boolean) => void;
   accessibilityLabel?: string;
+  /**
+   * Inert, for a switch whose answer is currently decided by another one —
+   * a per-type notification row under a master "receive notifications" off.
+   * It keeps showing its own value rather than snapping to off, because the
+   * setting is still what it is; it just has no effect right now.
+   */
+  disabled?: boolean;
 };
 
 /** Spec: 46x28 track, 22pt knob, `primary` when on. */
-export function Toggle({ value, onChange, accessibilityLabel }: ToggleProps) {
+export function Toggle({
+  value,
+  onChange,
+  accessibilityLabel,
+  disabled = false,
+}: ToggleProps) {
   const progress = useDerivedValue(
     () => withTiming(value ? 1 : 0, { duration: 180 }),
     [value]
@@ -31,8 +43,9 @@ export function Toggle({ value, onChange, accessibilityLabel }: ToggleProps) {
   return (
     <Pressable
       onPress={() => onChange(!value)}
+      disabled={disabled}
       accessibilityRole="switch"
-      accessibilityState={{ checked: value }}
+      accessibilityState={{ checked: value, disabled }}
       accessibilityLabel={accessibilityLabel}
       hitSlop={8}
       style={[styles.track, value ? styles.trackOn : styles.trackOff]}

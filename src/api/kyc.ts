@@ -250,16 +250,87 @@ export async function saveDocument(
   return { url: result?.url ?? '', id: result?.id ?? 0 };
 }
 
+/* ------------------------------------------------------------ kyc status */
+
 /**
- * GET services/app/Kyc/GetAll
+ * ABP's KycStatuses, taken from swagger's `x-enumNames` rather than guessed.
  *
- * There is no single "submit for review" endpoint: each section saves itself,
- * and this reports where the application stands.
+ * The ten values line up with the wizard almost one for one: each "Pending"
+ * value names the section the backend is still waiting for, so the status
+ * alone says which step the user belongs on.
  */
-export async function fetchKycStatus(): Promise<unknown> {
+export const KYC_STATUSES = {
+  NewlyRegistered: 0,
+  PendingUserInfo: 1,
+  PendingAccountInfo: 2,
+  PendingBvnInfo: 3,
+  PendingEmployerInfo: 4,
+  PendingMedicalInfo: 5,
+  PendingIdentificationUpload: 6,
+  PendingReview: 7,
+  Rejected: 8,
+  Approved: 9,
+} as const;
+
+export type KycStatusName = keyof typeof KYC_STATUSES;
+
+const STATUS_BY_VALUE = Object.fromEntries(
+  Object.entries(KYC_STATUSES).map(([name, value]) => [value, name])
+) as Record<number, KycStatusName>;
+
+/**
+ * Reads the status off whatever the backend sent.
+ *
+ * ABP serialises an enum as its number, but a deployment configured with a
+ * string enum converter sends the name instead, so both are accepted. An
+ * unrecognised value returns null rather than a guess — the caller then
+ * leaves the local progress alone instead of moving the user somewhere the
+ * server never said.
+ */
+export function kycStatusName(value: unknown): KycStatusName | null {
+  if (typeof value === 'number') return STATUS_BY_VALUE[value] ?? null;
+  if (typeof value === 'string') {
+    if (value in KYC_STATUSES) return value as KycStatusName;
+    const asNumber = Number(value);
+    if (Number.isInteger(asNumber)) return STATUS_BY_VALUE[asNumber] ?? null;
+  }
+  return null;
+}
+
+export type KycField = {
+  id: number;
+  /** Which section this row is about, e.g. "BvnInfo". */
+  kycField: string | null;
+  status: KycStatusName | null;
+  name: string | null;
+  description: string | null;
+};
+
+/**
+ * GET services/app/Kyc/GetAll?UserId=
+ *
+ * The per-section detail behind the overall status, which is what carries a
+ * rejection's reason in `description`. The overall status itself comes from
+ * the profile (`Profile/GetCurrentUserProfileForEdit.kycStatus`), which is
+ * one request the app already makes, so this is only fetched when there is
+ * something to explain.
+ *
+ * GetAll rather than GetAllByUserId for the same reason as Beneficiary:
+ * the ByUserId variants are admin-only and answer an ordinary account with
+ * 403.
+ */
+export async function fetchKycFields(userId: number): Promise<KycField[]> {
   if (!IS_API_CONFIGURED) {
     await wait(400);
-    return null;
+    return [];
   }
-  return request<unknown>('/services/app/Kyc/GetAll');
+
+  const result = await request<{ totalCount: number; items: KycField[] }>(
+    `/services/app/Kyc/GetAll?UserId=${userId}&MaxResultCount=50`
+  );
+
+  return (result?.items ?? []).map((item) => ({
+    ...item,
+    status: kycStatusName(item.status),
+  }));
 }
