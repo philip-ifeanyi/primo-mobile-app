@@ -36,7 +36,9 @@ type UserProductDto = {
   name: string | null;
   policyNo: string | null;
   certificateUrl: string | null;
+  /** A status sentence such as "Policy has been issued" — not a product blurb. */
   description: string | null;
+  /** Serialised as the enum NAME on this deployment, e.g. "PolicyIssued". */
   status: number | string | null;
   creationTime: string | null;
   payment: { totalAmount?: number; amount?: number } | null;
@@ -53,6 +55,8 @@ type UserProductDto = {
 export type UserPolicy = {
   id: string;
   name: string;
+  /** The underwriter's product code, e.g. "HOF". */
+  code: string | null;
   policyNumber: string;
   /** The premium for the whole term, which is the only figure sent. */
   premium: number;
@@ -82,11 +86,12 @@ export async function fetchUserPolicies(): Promise<UserPolicy[]> {
 
   return (result?.items ?? []).map((item) => ({
     id: String(item.id),
-    name:
-      item.name?.trim() ||
-      item.quote?.product?.name?.trim() ||
-      item.quote?.name?.trim() ||
-      'Policy',
+    // `name` and `quote.name` are both the POLICYHOLDER's name — checked
+    // against the live response, where both read "Willz Frank" on a Home
+    // Flexa policy. The product is only under `quote.product`. Using the
+    // obvious-looking field put the customer's own name on every card.
+    name: item.quote?.product?.name?.trim() || 'Policy',
+    code: item.quote?.product?.code?.trim() || null,
     policyNumber:
       item.policyNo?.trim() ||
       item.quote?.policyNo?.trim() ||

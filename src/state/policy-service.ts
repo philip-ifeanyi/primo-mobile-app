@@ -23,7 +23,9 @@ function toPolicy(policy: UserPolicy): Policy {
   return {
     id: policy.id,
     name: policy.name,
-    underwriter: '',
+    // No underwriter in the response, but the product code is — and it is
+    // what appears on the certificate, so it is worth more than a blank.
+    underwriter: policy.code ?? '',
     policyNumber: policy.policyNumber,
     coverAmount: null,
     premiumYearly: policy.premium,

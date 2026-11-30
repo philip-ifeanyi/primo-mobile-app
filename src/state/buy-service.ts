@@ -19,7 +19,6 @@ import {
 import { CHANNELS } from '@/api/buy';
 import { IS_API_CONFIGURED } from '@/api/config';
 import { peekUserId } from '@/api/tokens';
-import { CATEGORY_IMAGES } from '@/theme/imagery';
 import { Platform } from 'react-native';
 import { useSyncExternalStore } from 'react';
 
@@ -669,20 +668,24 @@ export function travelCountriesFor(
 }
 
 /**
- * The picture for a tile.
+ * The backend's picture for a tile, if it has one.
  *
- * The backend's own image wins; the bundled fallback covers Savings and
- * Education, which have no category of their own, and any category whose
- * `imageUrl` is empty.
+ * Takes the map rather than reading it from module state, for two reasons.
+ * It makes the data dependency visible to the React Compiler — called with
+ * only the slug, the compiler memoised the result on the slug alone and the
+ * tiles never swapped off their fallback when the catalogue landed. And it
+ * leaves the caller to decide what to do when there is no image, which
+ * matters because these URLs are not ours.
  */
-export function categoryImage(slug: string): string | undefined {
+export function categoryImageFor(
+  images: Record<string, string>,
+  slug: string
+): string | undefined {
   const wanted = normalise(slug);
-  const fromApi = Object.keys(catalogue.categoryImages).find(
-    (key) => key.startsWith(wanted) || wanted.startsWith(key)
+  const key = Object.keys(images).find(
+    (candidate) => candidate.startsWith(wanted) || wanted.startsWith(candidate)
   );
-  return fromApi
-    ? catalogue.categoryImages[fromApi]
-    : CATEGORY_IMAGES[slug];
+  return key ? images[key] : undefined;
 }
 
 export function applianceNames(): string[] {

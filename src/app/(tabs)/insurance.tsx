@@ -1,11 +1,16 @@
 import { TabScreen } from '@/components/ui/TabScreen';
 import { Text } from '@/components/ui/Text';
 import { useAppState } from '@/state/app';
-import { categoryImage, loadCategories, useCatalogue } from '@/state/buy-service';
+import {
+  categoryImageFor,
+  loadCategories,
+  useCatalogue,
+} from '@/state/buy-service';
+import { CATEGORY_IMAGES } from '@/theme/imagery';
 import { colors, fonts, radius } from '@/theme';
 import { Image as ExpoImage } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 const CATEGORIES = [
@@ -28,11 +33,6 @@ const ROWS = Array.from(
 export default function Insurance() {
   const router = useRouter();
   const kycStatus = useAppState((state) => state.kyc.status);
-
-  // Subscribed, because the artwork arrives with the catalogue: the tiles
-  // render on the bundled fallbacks and swap to the backend's own images
-  // for the four categories it has.
-  useCatalogue((c) => c.categoryImages);
 
   useEffect(() => {
     void loadCategories();
@@ -75,16 +75,7 @@ export default function Insurance() {
                 accessibilityRole="button"
                 accessibilityLabel={`${category.name}. ${category.descriptor}`}
               >
-                <ExpoImage
-                  source={categoryImage(category.id)}
-                  style={styles.art}
-                  contentFit="cover"
-                  transition={160}
-                  // The tile has its own background, so a slow image fades
-                  // in over the card rather than over a hole in the layout.
-                  placeholderContentFit="cover"
-                  accessible={false}
-                />
+                <CategoryArt slug={category.id} />
                 <Text style={styles.name}>{category.name}</Text>
                 <Text
                   color="textMuted"
@@ -98,6 +89,34 @@ export default function Insurance() {
         ))}
       </View>
     </TabScreen>
+  );
+}
+
+/**
+ * The tile's picture: the backend's, then ours.
+ *
+ * The catalogue's `imageUrl` values are links to other people's sites —
+ * bankrate.com, a Squarespace CDN, an Experian blog — and at least one of
+ * them answers a hotlink with 403. So a failed load falls back to the
+ * bundled image rather than leaving a grey hole on the shop front.
+ */
+function CategoryArt({ slug }: { slug: string }) {
+  // Subscribed, so the tile swaps when the catalogue lands.
+  const images = useCatalogue((c) => c.categoryImages);
+  const [failed, setFailed] = useState(false);
+
+  const remote = categoryImageFor(images, slug);
+  const source = !remote || failed ? CATEGORY_IMAGES[slug] : remote;
+
+  return (
+    <ExpoImage
+      source={source}
+      style={styles.art}
+      contentFit="cover"
+      transition={160}
+      onError={() => setFailed(true)}
+      accessible={false}
+    />
   );
 }
 
