@@ -36,8 +36,14 @@ export default function Biometric() {
 
   // Unwind the whole auth stack first so back from Home can never land on
   // the login form, then swap the remaining root screen for the tab shell.
+  //
+  // Guarded, because dismissAll() on a stack with nothing to dismiss logs
+  // "The action 'POP_TO_TOP' was not handled by any navigator" as an error
+  // and shows the red dev toast. That is the normal case when this screen
+  // is the only thing above the root, which is how a fresh launch reaches
+  // it.
   const goHome = () => {
-    router.dismissAll();
+    if (router.canDismiss()) router.dismissAll();
     router.replace('/home');
   };
 
