@@ -9,6 +9,7 @@ import { useAppState } from '@/state/app';
 import { catalogueHref } from '@/state/buy-routes';
 import { amountDue, issuePolicyForPaidQuote } from '@/state/buy-service';
 import { shortBankName } from '@/state/kyc-service';
+import { loadPolicies } from '@/state/policy-service';
 import { colors } from '@/theme';
 import { Redirect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
@@ -46,13 +47,17 @@ export default function Payment() {
       try {
         const outcome = await issuePolicyForPaidQuote(reference);
         if (!outcome) {
-          // Payment did not actually confirm. Let the user try again rather
-          // than stranding them on a spinner.
+          // The SDK said it was done and the server would not confirm it, so
+          // no policy is recorded. Re-read the list from the server first:
+          // if money did move and only the confirmation call failed, the
+          // policy is already there and the user should be able to see it.
+          void loadPolicies({ force: true });
+
           settled.current = false;
           setIssuing(false);
           Alert.alert(
-            'Payment not confirmed',
-            'We could not confirm that payment. Nothing has been charged twice — please try again.'
+            'We could not confirm that payment',
+            "Nothing has been charged twice. If money did leave your account, the policy will show up under Policies — check there before paying again."
           );
           return;
         }
@@ -152,7 +157,7 @@ export default function Payment() {
         ) : (
           <PaymentSdk
             accessToken={tokens.accessToken}
-            amount={String(amountDue(quote.result, quote.frequency))}
+            amount={amountDue(quote.result, quote.frequency)}
             quoteId={String(quote.result.id)}
             email={user.email}
             name={`${user.firstName} ${user.lastName}`.trim()}

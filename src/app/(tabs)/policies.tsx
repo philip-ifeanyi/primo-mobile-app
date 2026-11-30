@@ -12,13 +12,14 @@ import {
   type Policy,
 } from '@/state/app';
 import type { Mandate } from '@/api/mandates';
+import { openHttpsUrl } from '@/state/links';
 import { formatShortDate } from '@/state/dates';
 import { loadMandates, loadPolicies } from '@/state/policy-service';
 import { colors, fonts, radius, sizes } from '@/theme';
 import Feather from '@expo/vector-icons/Feather';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { FlatList, Linking, Pressable, StyleSheet, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const SEGMENTS = ['Policies', 'Mandates'] as const;
@@ -257,7 +258,7 @@ function PolicyCard({ policy }: { policy: Policy }) {
       {policy.documentUrl ? (
         <Pressable
           onPress={() => {
-            void Linking.openURL(policy.documentUrl!).catch(() => undefined);
+            void openHttpsUrl(policy.documentUrl);
           }}
           accessibilityRole="link"
           accessibilityLabel={`Open the certificate for ${policy.name}`}

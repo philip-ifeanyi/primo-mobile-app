@@ -18,6 +18,7 @@ import {
 } from '@/api/buy';
 import { CHANNELS } from '@/api/buy';
 import { IS_API_CONFIGURED } from '@/api/config';
+import { fetchUserPolicies } from '@/api/policies';
 import { peekUserId } from '@/api/tokens';
 import { Platform } from 'react-native';
 import { useSyncExternalStore } from 'react';
@@ -1111,10 +1112,17 @@ export type PaymentOutcome = {
  * and the mandate. This is only the step after: POST
  * Insurance/GeneratePolicyDocument, which issues the certificate.
  *
- * `reference` is optional and only used to reconcile: when the SDK hands one
- * back, Payment/Confirm is re-read to make sure money really moved before a
- * policy is recorded. Without it the SDK's own success event is taken at its
- * word, which is the case offline.
+ * Nothing here takes the client's word for payment. `payment:completed` is a
+ * message posted by a web page, so it is treated as a prompt to go and ask
+ * the server, never as evidence. Two ways to ask, in order of precision:
+ *
+ *   - with a `reference` from the SDK, Payment/Confirm settles it outright;
+ *   - without one, the account's own policies are re-read and this quote's
+ *     row has to say PaymentCompleted or PolicyIssued.
+ *
+ * If neither can be established this returns null and no policy is recorded.
+ * It used to issue one whenever the SDK sent no reference, which meant a
+ * forged or mistaken success event minted a policy against an unpaid quote.
  */
 export async function issuePolicyForPaidQuote(
   reference?: string
@@ -1138,6 +1146,8 @@ export async function issuePolicyForPaidQuote(
       channel: paymentChannel(),
     });
     if (!isPaymentSuccessful(confirmation)) return null;
+  } else if (!(await quoteIsPaidOnServer(quote.result.quoteId))) {
+    return null;
   }
 
   const document = await generatePolicyDocument(quote.result.id);
@@ -1150,6 +1160,35 @@ export async function issuePolicyForPaidQuote(
     document.policyUrl ?? document.certificateUrl ?? null
   );
   return outcome;
+}
+
+/**
+ * Whether the server says this quote has been paid for.
+ *
+ * The fallback for a success event that carries no payment reference. ABP
+ * records a UserProduct per thing bought, with PolicyStatus telling the two
+ * cases apart: PendingPayment is a quote nobody has paid for, and only
+ * PaymentCompleted or PolicyIssued mean money moved.
+ *
+ * Reads the same UserProduct/GetAll the Policies tab uses, which returns the
+ * first hundred rows. An account with more than that could have its newest
+ * policy outside the window, in which case this answers false and the user is
+ * told to check Policies rather than being handed a certificate — the safe
+ * direction. A quote-scoped lookup would be better and this backend has none;
+ * Payment/GetByReference needs the reference we are missing.
+ */
+async function quoteIsPaidOnServer(quoteNo: string): Promise<boolean> {
+  if (!quoteNo) return false;
+
+  try {
+    const row = (await fetchUserPolicies()).find(
+      (policy) => policy.quoteNumber === quoteNo
+    );
+    return row?.status === 'PaymentCompleted' || row?.status === 'PolicyIssued';
+  } catch {
+    // Could not ask. That is not a yes.
+    return false;
+  }
 }
 
 /** The platform the backend should attribute the payment to. */

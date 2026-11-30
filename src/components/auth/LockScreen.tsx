@@ -26,6 +26,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 export function LockScreen() {
   const [checking, setChecking] = useState(false);
   const [failed, setFailed] = useState(false);
+  /** Biometrics were turned on for this account, then removed from the device. */
+  const [unavailable, setUnavailable] = useState(false);
   const [hasFace, setHasFace] = useState(Platform.OS === 'ios');
 
   // Strict mode double-invokes effects, and a second prompt while the first
@@ -67,11 +69,21 @@ export function LockScreen() {
 
       setChecking(true);
 
-      // Biometrics were turned on, then removed from the device. Locking
-      // someone out of their own app over that would be absurd, and the
-      // token is still valid, so let them in and stop asking.
+      // Biometrics were turned on for this account, then removed from the
+      // device — Face ID deleted, or the handset changed.
+      //
+      // This used to call unlock(), on the reasoning that the token was
+      // still valid and locking someone out over it would be absurd. But
+      // that turns the lock off by removing the biometric, which is the one
+      // thing anyone holding the handset can do: the user asked for the app
+      // to need their face, and it silently stopped needing anything. The
+      // token being valid is not the question — whether this is the person
+      // it belongs to is.
+      //
+      // So the lock holds, and the way through is the password. No prompt to
+      // retry, because there is nothing left on the device to retry with.
       if (!hasHardware || !isEnrolled) {
-        unlock();
+        setUnavailable(true);
         return;
       }
 
@@ -100,9 +112,10 @@ export function LockScreen() {
   // cascading render is possible. Kept rather than restructured because
   // prompting on appear is the whole point of the screen.
   useEffect(() => {
+    if (unavailable) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void prompt();
-  }, [prompt]);
+  }, [prompt, unavailable]);
 
   return (
     <SafeAreaView
@@ -134,24 +147,36 @@ export function LockScreen() {
           color="textMuted"
           style={styles.subtitle}
         >
-          {failed
-            ? `We couldn't confirm it was you. Try ${method} again, or use your password.`
-            : `Unlock with ${method} to continue.`}
+          {unavailable
+            ? `${method} is no longer set up on this device. Sign in with your password to carry on.`
+            : failed
+              ? `We couldn't confirm it was you. Try ${method} again, or use your password.`
+              : `Unlock with ${method} to continue.`}
         </Text>
       </View>
 
       <View style={styles.actions}>
-        <Button
-          title={failed ? `Try ${method} again` : `Unlock with ${method}`}
-          loading={checking}
-          onPress={() => void prompt()}
-          fullWidth
-        />
-        <Button
-          title="Use password instead"
-          variant="text"
-          onPress={() => void signOut()}
-        />
+        {unavailable ? (
+          <Button
+            title="Use your password"
+            onPress={() => void signOut()}
+            fullWidth
+          />
+        ) : (
+          <>
+            <Button
+              title={failed ? `Try ${method} again` : `Unlock with ${method}`}
+              loading={checking}
+              onPress={() => void prompt()}
+              fullWidth
+            />
+            <Button
+              title="Use password instead"
+              variant="text"
+              onPress={() => void signOut()}
+            />
+          </>
+        )}
       </View>
     </SafeAreaView>
   );

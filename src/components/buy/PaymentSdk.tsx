@@ -77,10 +77,34 @@ const SDK_EVENTS: PaymentSdkEvent[] = [
   'user:navigation',
 ];
 
+/**
+ * Where the component itself is served from, and the only document allowed to
+ * drive this screen.
+ *
+ * The WebView's originWhitelist has to stay broad — a card payment leaves this
+ * origin for the gateway's own page and then for the issuing bank's 3-D Secure
+ * challenge, which lives on whatever domain that bank uses, so a fixed list
+ * would break real payments. What must *not* be broad is the message bridge:
+ * every one of those pages gets its own window.ReactNativeWebView, so without
+ * this check any page the flow passes through could post `payment:completed`
+ * and be believed. The page a message came from is checked against this.
+ */
+const SDK_ORIGIN = 'https://payment-sdk.pages.dev';
+
+/** Whether a message came from the SDK's own document rather than a gateway's. */
+function isSdkDocument(url: string | undefined): boolean {
+  if (!url) return false;
+  return url === SDK_ORIGIN || url.startsWith(`${SDK_ORIGIN}/`);
+}
+
 export type PaymentSdkProps = {
   accessToken: string;
-  /** Minor-unit-free amount, as the portal passes it: a plain decimal string. */
-  amount: string;
+  /**
+   * A number, and the bundle means it: validateProps() rejects anything where
+   * `typeof this.amount !== 'number'` with "Amount must be a positive number".
+   * This was typed as a string, which could never have passed.
+   */
+  amount: number;
   quoteId: string;
   email: string;
   name: string;
@@ -139,7 +163,6 @@ export function PaymentSdk({
 <script src="https://sdk.monnify.com/plugin/monnify.js"></script>
 </head>
 <body>
-<payment-sdk></payment-sdk>
 <script type="module" src="https://payment-sdk.pages.dev/bundle.js"></script>
 <script>
 (function () {
@@ -160,14 +183,11 @@ export function PaymentSdk({
     send('__bridge:error', { message: String((e.reason && e.reason.message) || e.reason || 'promise rejection') });
   });
 
-  customElements.whenDefined('payment-sdk').then(function () {
-    var el = document.querySelector('payment-sdk');
-    if (!el) { send('__bridge:error', { message: 'payment-sdk element missing' }); return; }
-
-    // Set properties rather than attributes. Lit lowercases attribute names,
-    // so markup would have to say "accesstoken"; assigning the property is
-    // both case-correct and avoids putting a bearer token in the DOM as an
-    // attribute string.
+  // Set properties rather than attributes. Lit lowercases attribute names,
+  // so markup would have to say "accesstoken"; assigning the property is
+  // both case-correct and avoids putting a bearer token in the DOM as an
+  // attribute string.
+  function apply(el) {
     el.accessToken = CONFIG.accessToken;
     el.amount = CONFIG.amount;
     el.currency = CONFIG.currency;
@@ -175,18 +195,44 @@ export function PaymentSdk({
     el.quoteId = CONFIG.quoteId;
     el.email = CONFIG.email;
     el.name = CONFIG.name;
+  }
+
+  customElements.whenDefined('payment-sdk').then(function () {
+    // The element is created, configured, and only then attached.
+    //
+    // It used to sit in the markup as <payment-sdk></payment-sdk> and get its
+    // properties after customElements.whenDefined() resolved. That cannot
+    // work, and did not: the component calls validateProps() from
+    // connectedCallback, which for an element already in the document runs
+    // the moment the bundle upgrades it — before any of our assignments.
+    // It found nothing and rendered "Missing required properties: name,
+    // email, amount, accessToken", and because it never validates again, the
+    // properties arriving a tick later changed nothing. The payment screen
+    // was that error message and nothing else. (Setting the properties
+    // pre-upgrade does not help either: Lit restores saved instance
+    // properties on the first update, which is after connectedCallback.)
+    //
+    // Creating it detached inverts the order. By the time it is appended and
+    // connectedCallback fires, everything it validates is already on it.
+    var el = document.createElement('payment-sdk');
+    apply(el);
 
     // onEvent is the SDK's own subscription API, not addEventListener.
-    if (typeof el.onEvent === 'function') {
-      EVENTS.forEach(function (name) {
-        el.onEvent(name, function (event) {
-          send(name, (event && event.detail) || event || null);
-        });
-      });
-      send('__bridge:ready', null);
-    } else {
+    // Subscribed before the element is attached, so nothing it emits while
+    // connecting is missed.
+    if (typeof el.onEvent !== 'function') {
       send('__bridge:error', { message: 'payment-sdk exposes no onEvent()' });
+      return;
     }
+
+    EVENTS.forEach(function (name) {
+      el.onEvent(name, function (event) {
+        send(name, (event && event.detail) || event || null);
+      });
+    });
+
+    document.body.appendChild(el);
+    send('__bridge:ready', null);
   }).catch(function (e) {
     send('__bridge:error', { message: String((e && e.message) || e) });
   });
@@ -198,6 +244,18 @@ export function PaymentSdk({
 
   const handleMessage = useCallback(
     (event: WebViewMessageEvent) => {
+      // react-native-webview reports which document posted the message. Only
+      // the SDK's own page may; a gateway or bank page further into the flow
+      // must not be able to announce that payment succeeded.
+      if (!isSdkDocument(event.nativeEvent.url)) {
+        if (__DEV__) {
+          console.warn(
+            `[payment] ignored a message from ${event.nativeEvent.url ?? 'an unknown document'}`
+          );
+        }
+        return;
+      }
+
       let parsed: { type?: string; payload?: unknown };
       try {
         parsed = JSON.parse(event.nativeEvent.data);
@@ -222,7 +280,10 @@ export function PaymentSdk({
     <View style={styles.fill}>
       <WebView
         ref={webRef}
-        source={{ html, baseUrl: 'https://payment-sdk.pages.dev' }}
+        source={{ html, baseUrl: SDK_ORIGIN }}
+        // Broad on purpose: see SDK_ORIGIN. Narrowing this would send the
+        // bank's 3-D Secure page to the system browser mid-payment. What the
+        // flow is trusted *to say* is gated in handleMessage instead.
         originWhitelist={['https://*']}
         onMessage={handleMessage}
         // The SDK opens gateway iframes and popups.

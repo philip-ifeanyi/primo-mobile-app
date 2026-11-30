@@ -51,9 +51,35 @@ export const REQUEST_TIMEOUT_MS = 20_000;
  */
 export const INSURER_TIMEOUT_MS = 60_000;
 
+/**
+ * Whether the configured base URL is cleartext to somewhere off this machine.
+ *
+ * EXPO_PUBLIC_* values are inlined at build time, so whatever is in .env when
+ * the bundle is built is what ships. http://localhost is the intended dev
+ * setup (see scripts/dev-api-proxy.mjs); http:// to anything else would send
+ * bearer tokens, BVNs and bank details over the network in the clear, and is
+ * the kind of thing that gets copied from a teammate's .env and never noticed.
+ */
+const LOOPBACK = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i;
+
+export const IS_API_INSECURE =
+  IS_API_CONFIGURED &&
+  API_BASE_URL.toLowerCase().startsWith('http://') &&
+  !LOOPBACK.test(API_BASE_URL);
+
 if (__DEV__ && !IS_API_CONFIGURED) {
   console.warn(
     '[api] No EXPO_PUBLIC_API_URL set — running on local stubs. ' +
       'Copy .env.example to .env to talk to the real backend.'
+  );
+}
+
+if (IS_API_INSECURE) {
+  // Deliberately not behind __DEV__: the point is for it to be visible in a
+  // build that should never have been made this way.
+  console.warn(
+    `[api] EXPO_PUBLIC_API_URL is cleartext HTTP to a remote host (${API_BASE_URL}). ` +
+      'Every token and every KYC field is readable in transit. ' +
+      'Only http://localhost is acceptable, and only for the dev proxy.'
   );
 }
