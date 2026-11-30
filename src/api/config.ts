@@ -40,16 +40,16 @@ export const TENANT_ID = Number.isFinite(parsedTenant) && parsedTenant > 0 ? par
 export const REQUEST_TIMEOUT_MS = 20_000;
 
 /**
- * Quoting gets longer, because it is the one call that waits on someone else.
+ * Longer, for the calls that wait on the insurer rather than the database.
  *
- * A quote endpoint does not answer from the database: it calls the insurer's
- * own rating service and blocks until that returns. Measured against the
- * live backend, TravelQuote ran past the 20s default and the app gave up
- * before the server had finished — showing a timeout for a request that was
- * still being worked on. Raising it only for quotes keeps every other
- * request failing fast.
+ * The quote endpoints block on the insurer's own rating service, and so do
+ * the vehicle lookups behind them: measured against the live backend,
+ * TravelQuote ran past the 20s default and GetVehicleMakes took 43 seconds
+ * to answer at all. On the default the app gave up on requests the server
+ * was still working on. Raising it only for these keeps everything else
+ * failing fast.
  */
-export const QUOTE_TIMEOUT_MS = 60_000;
+export const INSURER_TIMEOUT_MS = 60_000;
 
 if (__DEV__ && !IS_API_CONFIGURED) {
   console.warn(

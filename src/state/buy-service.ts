@@ -294,6 +294,8 @@ const FIXTURE_MODELS: Record<string, string[]> = {
 
 /* ----------------------------------------------------- catalogue cache */
 
+export type LookupStatus = 'idle' | 'loading' | 'ready' | 'error';
+
 export type MakeOption = { id: string; name: string };
 export type ModelOption = { id: string; name: string };
 /** `id` is the country code, `name` the country name the API wants sent. */
@@ -305,6 +307,15 @@ type Catalogue = {
   makes: MakeOption[];
   /** Keyed by make id, because that is what the models endpoint takes. */
   models: Record<string, ModelOption[]>;
+  /**
+   * How the two vehicle lookups went.
+   *
+   * Tracked because failing them is not the same as them being empty: the
+   * quote needs the insurer's own make and model ids, so a failed lookup
+   * has to stop the flow rather than quietly offer something else.
+   */
+  makesStatus: LookupStatus;
+  modelsStatus: Record<string, LookupStatus>;
   /**
    * Travel destinations, keyed by the catalogue's product id. Per product
    * rather than global: GetTravelCountries takes a ProductId, because a
@@ -329,6 +340,8 @@ let catalogue: Catalogue = {
   travelCountries: {},
   appliances: [],
   categoryImages: {},
+  makesStatus: 'idle',
+  modelsStatus: {},
 };
 
 const listeners = new Set<() => void>();
@@ -533,12 +546,22 @@ export async function loadProducts(categoryId: string): Promise<void> {
 }
 
 /** GET Insurance/GetVehicleMakes */
-export async function loadVehicleMakes(): Promise<void> {
+export async function loadVehicleMakes(force = false): Promise<void> {
   if (!IS_API_CONFIGURED) {
     catalogue.makes = FIXTURE_MAKES.map((name) => ({ id: name, name }));
+    catalogue.makesStatus = 'ready';
     emitCatalogue();
     return;
   }
+
+  // Guarded. The quote form mounts this on every visit and the request
+  // takes the better part of a minute against the live backend, so without
+  // a guard three visits means three overlapping requests to the insurer.
+  if (catalogue.makesStatus === 'loading') return;
+  if (catalogue.makesStatus === 'ready' && !force) return;
+
+  catalogue.makesStatus = 'loading';
+  emitCatalogue();
 
   try {
     const makes = await fetchVehicleMakes();
@@ -546,24 +569,36 @@ export async function loadVehicleMakes(): Promise<void> {
       id: make.id,
       name: make.makeName,
     }));
+    catalogue.makesStatus = 'ready';
   } catch {
-    catalogue.makes = FIXTURE_MAKES.map((name) => ({ id: name, name }));
+    // NOT the fixtures. Offline they are a harmless stand-in, but against a
+    // live API they are a trap: a fixture make's id is its own name, so
+    // picking "Toyota" here and quoting would send makeId "Toyota" to an
+    // insurer that expects one of its own identifiers. Better an empty
+    // picker the form can refuse to continue past.
+    catalogue.makes = [];
+    catalogue.makesStatus = 'error';
   }
   emitCatalogue();
 }
 
 /** GET Insurance/GetVehicleModel?VehicleMakeId= */
 export async function loadVehicleModels(makeId: string): Promise<void> {
-  if (catalogue.models[makeId]) return; // already fetched
+  const status = catalogue.modelsStatus[makeId];
+  if (status === 'loading' || status === 'ready') return;
 
   if (!IS_API_CONFIGURED) {
     catalogue.models[makeId] = (FIXTURE_MODELS[makeId] ?? []).map((name) => ({
       id: name,
       name,
     }));
+    catalogue.modelsStatus[makeId] = 'ready';
     emitCatalogue();
     return;
   }
+
+  catalogue.modelsStatus[makeId] = 'loading';
+  emitCatalogue();
 
   try {
     const models = await fetchVehicleModels(makeId);
@@ -571,8 +606,10 @@ export async function loadVehicleModels(makeId: string): Promise<void> {
       id: model.modelId,
       name: model.modelName,
     }));
+    catalogue.modelsStatus[makeId] = 'ready';
   } catch {
     catalogue.models[makeId] = [];
+    catalogue.modelsStatus[makeId] = 'error';
   }
   emitCatalogue();
 }
@@ -666,6 +703,11 @@ export function vehicleMakes(): MakeOption[] {
   return catalogue.makes;
 }
 
+export function modelsStatusFor(makeId: string | null): LookupStatus {
+  if (!makeId) return 'idle';
+  return catalogue.modelsStatus[makeId] ?? 'idle';
+}
+
 export function modelsFor(makeId: string | null): ModelOption[] {
   if (!makeId) return EMPTY_MODELS;
   return catalogue.models[makeId] ?? EMPTY_MODELS;
@@ -706,6 +748,15 @@ export function applianceNames(): string[] {
 /** The contribution frequencies offered for Savings and Education. */
 export const FREQUENCIES = ['Monthly', 'Quarterly', 'Annually'] as const;
 
+/**
+ * Hardcoded because this backend has no endpoint for them.
+ *
+ * The web portal calls Insurance/GetVehicleBodyTypes, which answers 302 to
+ * /Error?statusCode=404 here — same as a route that was never registered.
+ * VehicleQuote takes `bodyType` as a free string, so these are sent as
+ * typed; if the insurer expects its own vocabulary, this list is where it
+ * would have to be reconciled.
+ */
 export const BODY_TYPES = ['Saloon', 'SUV', 'Bus', 'Pick-up'] as const;
 
 /** Five digits, so quote and policy references look like the real thing. */

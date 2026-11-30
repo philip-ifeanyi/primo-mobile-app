@@ -10,10 +10,11 @@ import {
   loadVehicleMakes,
   loadVehicleModels,
   modelsFor,
+  modelsStatusFor,
   useCatalogue,
 } from '@/state/buy-service';
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import {
   formStyles as s,
   hasSignature,
@@ -36,7 +37,9 @@ function Body({ step }: { step: number }) {
   // Subscribing rather than reading once: the makes arrive from the network,
   // and the models arrive a second request later.
   const makes = useCatalogue((c) => c.makes);
+  const makesStatus = useCatalogue((c) => c.makesStatus);
   const models = useCatalogue(() => modelsFor(vehicle.makeId));
+  const modelsStatus = useCatalogue(() => modelsStatusFor(vehicle.makeId));
 
   useEffect(() => {
     void loadVehicleMakes();
@@ -55,31 +58,88 @@ function Body({ step }: { step: number }) {
         />
 
         <View style={s.fields}>
-          <SelectRow
-            label="Make"
-            value={vehicle.make}
-            placeholder="Choose a make"
-            onPress={() => setPicking('make')}
-          />
+          <View>
+            <SelectRow
+              label="Make"
+              value={vehicle.make}
+              placeholder={
+                makesStatus === 'loading'
+                  ? 'Loading makes…'
+                  : makesStatus === 'error'
+                    ? 'Makes unavailable'
+                    : 'Choose a make'
+              }
+              onPress={() => {
+                if (makes.length) setPicking('make');
+              }}
+            />
+            {/*
+              The insurer's list is the only acceptable source here: a quote
+              is priced against its own make and model ids, so there is
+              nothing sensible to offer when the lookup fails. Saying so,
+              with a way to retry, beats an empty sheet.
+            */}
+            {makesStatus === 'error' ? (
+              <Pressable
+                onPress={() => void loadVehicleMakes(true)}
+                hitSlop={8}
+                accessibilityRole="button"
+                style={s.helper}
+              >
+                <Text
+                  variant="caption"
+                  color="primary"
+                >
+                  We couldn&apos;t reach the insurer&apos;s vehicle list. Tap
+                  to try again.
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
 
           <View>
             <SelectRow
               label="Model"
               value={vehicle.model}
               placeholder={
-                vehicle.makeId ? 'Choose a model' : 'Pick a make first'
+                !vehicle.makeId
+                  ? 'Pick a make first'
+                  : modelsStatus === 'loading'
+                    ? 'Loading models…'
+                    : modelsStatus === 'error'
+                      ? 'Models unavailable'
+                      : models.length === 0
+                        ? 'No models for this make'
+                        : 'Choose a model'
               }
               onPress={() => {
-                if (vehicle.makeId) setPicking('model');
+                if (vehicle.makeId && models.length) setPicking('model');
               }}
             />
-            <Text
-              variant="caption"
-              color="textFaint"
-              style={s.helper}
-            >
-              Models load after you pick a make
-            </Text>
+            {modelsStatus === 'error' && vehicle.makeId ? (
+              <Pressable
+                onPress={() => void loadVehicleModels(vehicle.makeId!)}
+                hitSlop={8}
+                accessibilityRole="button"
+                style={s.helper}
+              >
+                <Text
+                  variant="caption"
+                  color="primary"
+                >
+                  We couldn&apos;t load models for {vehicle.make}. Tap to try
+                  again.
+                </Text>
+              </Pressable>
+            ) : (
+              <Text
+                variant="caption"
+                color="textFaint"
+                style={s.helper}
+              >
+                Models load after you pick a make
+              </Text>
+            )}
           </View>
 
           <View style={s.pair}>

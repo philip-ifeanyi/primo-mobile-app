@@ -8,7 +8,7 @@
  * returns ABP's paged `{ totalCount, items }` envelope.
  */
 import { request } from './client';
-import { IS_API_CONFIGURED, QUOTE_TIMEOUT_MS } from './config';
+import { INSURER_TIMEOUT_MS, IS_API_CONFIGURED } from './config';
 import { ApiError } from './errors';
 
 /* ------------------------------------------------------------------ enums */
@@ -90,7 +90,10 @@ export type VehicleModel = { modelId: string; modelName: string };
 export async function fetchVehicleMakes(): Promise<VehicleMake[]> {
   if (!IS_API_CONFIGURED) return [];
   const result = await request<VehicleMake[]>(
-    '/services/app/Insurance/GetVehicleMakes'
+    '/services/app/Insurance/GetVehicleMakes',
+    // Measured at 43 seconds against the live backend: this one goes out to
+    // the insurer, so it gets the insurer timeout rather than the default.
+    { timeoutMs: INSURER_TIMEOUT_MS }
   );
   return result ?? [];
 }
@@ -101,7 +104,8 @@ export async function fetchVehicleModels(
 ): Promise<VehicleModel[]> {
   if (!IS_API_CONFIGURED) return [];
   const result = await request<VehicleModel[]>(
-    `/services/app/Insurance/GetVehicleModel?VehicleMakeId=${encodeURIComponent(makeId)}`
+    `/services/app/Insurance/GetVehicleModel?VehicleMakeId=${encodeURIComponent(makeId)}`,
+    { timeoutMs: INSURER_TIMEOUT_MS }
   );
   return result ?? [];
 }
@@ -158,7 +162,7 @@ async function postQuote(
   const result = await request<Quote>(`/services/app/Insurance/${path}`, {
     method: 'POST',
     body,
-    timeoutMs: QUOTE_TIMEOUT_MS,
+    timeoutMs: INSURER_TIMEOUT_MS,
   });
 
   if (!result?.id) {
