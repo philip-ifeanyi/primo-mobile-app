@@ -408,7 +408,16 @@ const MEDICAL_CONDITIONS = [
 // Sample data from the design handoff until the API is wired in.
 // Steps 1 and 2 are filled to match currentStep 3, so the wizard opens the way
 // a part-finished application would. Delete the seeded values with the stubs.
-let state: AppState = {
+/**
+ * A blank application state.
+ *
+ * A factory, not a constant, because it is needed twice: once at startup
+ * and again on sign-out. Everything here belongs to one signed-in person,
+ * so the two must not drift — the second user on a device gets whatever
+ * this leaves behind.
+ */
+function initialAppState(): AppState {
+  return {
   user: {
     firstName: 'Adaeze',
     lastName: 'Okonkwo',
@@ -466,10 +475,32 @@ let state: AppState = {
     stats: { total: 7, pending: 2, paid: '₦10k' },
     list: [
       { id: '1', name: 'Chidi Eze', meta: 'Joined 2 Sep', amount: 2000 },
-      { id: '2', name: 'Funmi Bello', meta: 'Awaiting first policy', amount: null },
-    ],
-  },
-};
+        { id: '2', name: 'Funmi Bello', meta: 'Awaiting first policy', amount: null },
+      ],
+    },
+  };
+}
+
+let state: AppState = initialAppState();
+
+/**
+ * Drops everything belonging to the signed-in person.
+ *
+ * `signOut` used to clear only the keychain and the session flags, which
+ * left this store holding the previous account's BVN, bank account and
+ * verified account name, their KYC answers, their policies and their
+ * mandates. On a shared or handed-over handset the next person to sign in
+ * saw all of it — and because `policiesStatus` was already `ready`, the
+ * load-once guard meant their own data never replaced it.
+ *
+ * Device-level preferences (hasSeenIntro, biometricEnabled) live in
+ * state/session.ts and are deliberately not touched here: they describe
+ * the handset, not whoever is signed in to it.
+ */
+export function resetAppState() {
+  state = initialAppState();
+  emit();
+}
 
 const listeners = new Set<() => void>();
 

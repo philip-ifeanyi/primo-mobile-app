@@ -13,6 +13,15 @@ import {
 } from './app';
 
 /**
+ * Which account the two caches were filled for.
+ *
+ * Reset on sign-out via resetAppState(), but tracked here too so a missed
+ * reset cannot serve one person's policies to the next.
+ */
+let cachedFor: number | null = null;
+let mandatesCachedFor: number | null = null;
+
+/**
  * The policies the signed-in user already holds.
  *
  * Until now `state.policies` only ever grew by one, locally, when a purchase
@@ -62,9 +71,14 @@ export async function loadPolicies({ force = false } = {}): Promise<void> {
     return;
   }
 
+  const userId = peekUserId();
   const status = readPoliciesStatus();
   if (status === 'loading') return;
-  if (status === 'ready' && !force) return;
+  // Belt and braces alongside resetAppState(): if the cache was filled for
+  // a different account it must not be served to this one, whatever else
+  // went wrong.
+  if (status === 'ready' && !force && cachedFor === userId) return;
+  cachedFor = userId;
 
   setPoliciesStatus('loading');
   try {
@@ -98,7 +112,8 @@ export async function loadMandates({ force = false } = {}): Promise<void> {
 
   const status = readMandatesStatus();
   if (status === 'loading') return;
-  if (status === 'ready' && !force) return;
+  if (status === 'ready' && !force && mandatesCachedFor === userId) return;
+  mandatesCachedFor = userId;
 
   setMandatesStatus('loading');
   try {

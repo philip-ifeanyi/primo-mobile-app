@@ -8,7 +8,7 @@ import {
   persistBiometricEnabled,
   persistSeenIntro,
 } from './preferences';
-import { applyKycStatus, setAppState } from './app';
+import { applyKycStatus, resetAppState, setAppState } from './app';
 
 export type SessionStatus =
   /** Reading the keychain on boot; nothing should render over this. */
@@ -155,6 +155,11 @@ export async function signIn(tokens: Tokens) {
 
 export async function signOut() {
   await clearTokens();
+  // Everything the signed-in person put in or the server sent back goes
+  // too — KYC answers, policies, mandates, any half-finished quote. Only
+  // the keychain was being cleared, so the next person to sign in on this
+  // handset inherited the last one's.
+  resetAppState();
   // hasSeenIntro and biometricEnabled are deliberately untouched: they
   // describe the device, not the session, and someone signing out has
   // certainly still seen the carousel.
@@ -166,5 +171,8 @@ export async function signOut() {
  * layer having to import app state and create a cycle.
  */
 setSessionExpiredHandler(() => {
+  // Same reasoning as signOut: an expired token ends the session, so the
+  // data behind it must not outlive it either.
+  resetAppState();
   set({ status: 'signedOut', pending: null, locked: false });
 });
