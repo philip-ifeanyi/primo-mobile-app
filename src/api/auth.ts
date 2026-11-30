@@ -163,6 +163,63 @@ export async function getProfile(): Promise<Profile> {
 }
 
 /**
+ * POST services/app/Account/SendPasswordResetCode
+ *
+ * Anonymous — the whole point is that the user cannot log in.
+ *
+ * ABP answers the same way whether or not the address exists, which is
+ * deliberate: a different answer would tell anyone with the form which
+ * email addresses hold accounts. So the screen after this says "if that
+ * address has an account" rather than "we've sent you an email".
+ */
+export async function sendPasswordResetCode(email: string): Promise<void> {
+  if (!IS_API_CONFIGURED) {
+    await wait(600);
+    return;
+  }
+
+  await request<void>('/services/app/Account/SendPasswordResetCode', {
+    method: 'POST',
+    anonymous: true,
+    body: { emailAddress: email.trim() },
+  });
+}
+
+/**
+ * POST services/app/Account/ResetPassword
+ *
+ * Takes a `userId` and a `resetCode`, NOT an email and a short code: ABP
+ * emails a link carrying both, and this is the other end of that link.
+ * There is no endpoint on this backend that exchanges a typed 6-digit code
+ * for a reset, which is what the designed flow assumed.
+ */
+export async function resetPassword(input: {
+  userId: number;
+  resetCode: string;
+  password: string;
+}): Promise<{ canLogin: boolean }> {
+  if (!IS_API_CONFIGURED) {
+    await wait(600);
+    return { canLogin: true };
+  }
+
+  const result = await request<{ canLogin?: boolean }>(
+    '/services/app/Account/ResetPassword',
+    {
+      method: 'POST',
+      anonymous: true,
+      body: {
+        userId: input.userId,
+        resetCode: input.resetCode,
+        password: input.password,
+      },
+    }
+  );
+
+  return { canLogin: result?.canLogin ?? false };
+}
+
+/**
  * POST services/app/Profile/ChangePassword
  *
  * ABP checks the current password server-side and answers with its own

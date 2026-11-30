@@ -1,5 +1,6 @@
 import type { DocumentTypeName, KycStatusName } from '../api/kyc';
-import type { PolicyStatusName } from '../api/policies';
+import type { Mandate } from '../api/mandates';
+import type { PolicyPayment, PolicyStatusName } from '../api/policies';
 
 import { useSyncExternalStore } from 'react';
 
@@ -47,6 +48,17 @@ export type Policy = {
   expires: string | null;
   /** Where the policy stands with the insurer. Null if unrecognised. */
   status: PolicyStatusName | null;
+  /** The backend's own sentence about that status. */
+  statusNote: string | null;
+  /** The product's artwork and blurb, both carried on the quote. */
+  imageUrl: string | null;
+  description: string | null;
+  /** The insurer's quote reference, which the policy number is issued against. */
+  quoteNumber: string | null;
+  /** What was last collected, when a payment is attached. */
+  payment: PolicyPayment | null;
+  /** ISO date-time the policy started. */
+  startedOn: string | null;
   /**
    * The certificate PDF, as returned by Insurance/GeneratePolicyDocument.
    * Null for a policy issued offline against the fixtures, so anything that
@@ -376,6 +388,8 @@ type AppState = {
   /** Whether UserProduct/GetAll has been read yet, so lists can tell an
    *  empty account apart from one that has not loaded. */
   policiesStatus: 'idle' | 'loading' | 'ready' | 'error';
+  mandates: Mandate[];
+  mandatesStatus: 'idle' | 'loading' | 'ready' | 'error';
   referrals: {
     code: string;
     stats: { total: number; pending: number; paid: string };
@@ -445,6 +459,8 @@ let state: AppState = {
   quote: blankQuote(),
   policies: [],
   policiesStatus: 'idle',
+  mandates: [],
+  mandatesStatus: 'idle',
   referrals: {
     code: 'ADA-7K2M',
     stats: { total: 7, pending: 2, paid: '₦10k' },
@@ -667,6 +683,20 @@ export function setPoliciesStatus(status: AppState['policiesStatus']) {
 
 export function readPoliciesStatus() {
   return state.policiesStatus;
+}
+
+export function setMandates(mandates: Mandate[]) {
+  state = { ...state, mandates, mandatesStatus: 'ready' };
+  emit();
+}
+
+export function setMandatesStatus(status: AppState['mandatesStatus']) {
+  state = { ...state, mandatesStatus: status };
+  emit();
+}
+
+export function readMandatesStatus() {
+  return state.mandatesStatus;
 }
 
 export function addPolicy(policy: Policy) {

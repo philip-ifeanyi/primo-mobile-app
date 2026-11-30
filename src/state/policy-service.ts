@@ -1,7 +1,12 @@
 import { IS_API_CONFIGURED } from '@/api/config';
 import { fetchUserPolicies, type UserPolicy } from '@/api/policies';
+import { fetchMandates } from '@/api/mandates';
+import { peekUserId } from '@/api/tokens';
 import {
+  readMandatesStatus,
   readPoliciesStatus,
+  setMandates,
+  setMandatesStatus,
   setPolicies,
   setPoliciesStatus,
   type Policy,
@@ -33,6 +38,12 @@ function toPolicy(policy: UserPolicy): Policy {
     nextDebit: null,
     expires: null,
     status: policy.status,
+    statusNote: policy.statusNote,
+    quoteNumber: policy.quoteNumber,
+    imageUrl: policy.imageUrl,
+    description: policy.description,
+    payment: policy.payment,
+    startedOn: policy.startedOn,
     documentUrl: policy.certificateUrl,
   };
 }
@@ -63,5 +74,36 @@ export async function loadPolicies({ force = false } = {}): Promise<void> {
     // The screens show their own "couldn't load" state; there is nothing
     // useful to retry with here.
     setPoliciesStatus('error');
+  }
+}
+
+/**
+ * The direct debit mandates standing against this account.
+ *
+ * Created by the payment SDK at checkout, so this only ever reads them.
+ * Loaded separately from the policies: the two are different tabs, and
+ * most people have policies but no mandate.
+ */
+export async function loadMandates({ force = false } = {}): Promise<void> {
+  if (!IS_API_CONFIGURED) {
+    setMandatesStatus('ready');
+    return;
+  }
+
+  const userId = peekUserId();
+  if (userId === null) {
+    setMandatesStatus('ready');
+    return;
+  }
+
+  const status = readMandatesStatus();
+  if (status === 'loading') return;
+  if (status === 'ready' && !force) return;
+
+  setMandatesStatus('loading');
+  try {
+    setMandates(await fetchMandates(userId));
+  } catch {
+    setMandatesStatus('error');
   }
 }

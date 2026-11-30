@@ -41,15 +41,49 @@ type UserProductDto = {
   /** Serialised as the enum NAME on this deployment, e.g. "PolicyIssued". */
   status: number | string | null;
   creationTime: string | null;
-  payment: { totalAmount?: number; amount?: number } | null;
+  payment: {
+    /** Free text from the gateway, e.g. "PAID". */
+    status?: string | null;
+    /** What left the customer's account, before fees are split out. */
+    totalAmount?: number;
+    /** The part of it that was the premium. */
+    amount?: number;
+    fees?: number;
+    gateWay?: string | null;
+    channel?: string | null;
+    currency?: string | null;
+    paymentReference?: string | null;
+    transactionDate?: string | null;
+  } | null;
   quote: {
     quoteNo?: string | null;
     policyNo?: string | null;
     totalPremium?: number;
     certificateUrl?: string | null;
     name?: string | null;
-    product?: { name?: string | null; code?: string | null } | null;
+    clientEmail?: string | null;
+    product?: {
+      name?: string | null;
+      code?: string | null;
+      description?: string | null;
+      imageUrl?: string | null;
+      subCode?: string | null;
+      price?: number;
+    } | null;
   } | null;
+};
+
+/** What was last collected for a policy, when a payment is attached. */
+export type PolicyPayment = {
+  /** The gateway's own word, e.g. "PAID". */
+  status: string | null;
+  /** Total debited, including fees. */
+  total: number;
+  fees: number;
+  gateway: string | null;
+  reference: string | null;
+  /** ISO date-time. */
+  paidOn: string | null;
 };
 
 export type UserPolicy = {
@@ -57,11 +91,26 @@ export type UserPolicy = {
   name: string;
   /** The underwriter's product code, e.g. "HOF". */
   code: string | null;
+  /** The product's own blurb, for the detail view. */
+  description: string | null;
+  imageUrl: string | null;
   policyNumber: string;
-  /** The premium for the whole term, which is the only figure sent. */
+  /** The insurer's reference for the quote this came from. */
+  quoteNumber: string | null;
+  /** The premium for the whole term. */
   premium: number;
+  /**
+   * The product's list price, which is NOT the term premium: a "Personal
+   * Accident - Basic (Monthly)" product prices at 200 while its policy's
+   * totalPremium is 2,450. One is what is collected each time, the other
+   * what the year costs.
+   */
+  listPrice: number | null;
+  payment: PolicyPayment | null;
   certificateUrl: string | null;
   status: PolicyStatusName | null;
+  /** The backend's own sentence, e.g. "Policy has been issued". */
+  statusNote: string | null;
   /** ISO date-time the policy was created; the API sends no expiry. */
   startedOn: string | null;
 };
@@ -92,6 +141,21 @@ export async function fetchUserPolicies(): Promise<UserPolicy[]> {
     // obvious-looking field put the customer's own name on every card.
     name: item.quote?.product?.name?.trim() || 'Policy',
     code: item.quote?.product?.code?.trim() || null,
+    description: item.quote?.product?.description?.trim() || null,
+    imageUrl: item.quote?.product?.imageUrl?.trim() || null,
+    quoteNumber: item.quote?.quoteNo?.trim() || null,
+    listPrice: item.quote?.product?.price ?? null,
+    statusNote: item.description?.trim() || null,
+    payment: item.payment
+      ? {
+          status: item.payment.status?.trim() || null,
+          total: item.payment.totalAmount ?? item.payment.amount ?? 0,
+          fees: item.payment.fees ?? 0,
+          gateway: item.payment.gateWay?.trim() || null,
+          reference: item.payment.paymentReference?.trim() || null,
+          paidOn: item.payment.transactionDate ?? null,
+        }
+      : null,
     policyNumber:
       item.policyNo?.trim() ||
       item.quote?.policyNo?.trim() ||

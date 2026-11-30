@@ -3,10 +3,12 @@ import { kycHref } from '@/components/kyc/navigation';
 import { EmptyArt } from '@/components/ui/EmptyArt';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
+import { RemoteThumb } from '@/components/ui/RemoteThumb';
 import { Text } from '@/components/ui/Text';
 import { formatNaira, KYC_STEPS, startQuote, useAppState } from '@/state/app';
 import { loadProducts, productsFor, useCatalogue } from '@/state/buy-service';
 import { colors, fonts, radius, sizes } from '@/theme';
+import Feather from '@expo/vector-icons/Feather';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -109,12 +111,23 @@ export default function ProductList() {
                   router.push('/buy/quote');
                 }}
                 accessibilityRole="button"
+                accessibilityHint="Opens the quote form"
                 accessibilityLabel={`${product.name}${product.underwriter ? ` by ${product.underwriter}` : ''}, ${formatNaira(product.premiumMonthly)} a month`}
                 style={({ pressed }) => [styles.card, pressed && styles.pressed]}
               >
                 <View style={styles.cardTop}>
+                  <RemoteThumb
+                    uri={product.imageUrl}
+                    size={48}
+                  />
+
                   <View style={styles.flex}>
-                    <Text style={styles.name}>{product.name}</Text>
+                    <Text
+                      style={styles.name}
+                      numberOfLines={2}
+                    >
+                      {product.name}
+                    </Text>
                     {product.underwriter ? (
                       <Text
                         variant="caption"
@@ -124,6 +137,7 @@ export default function ProductList() {
                       </Text>
                     ) : null}
                   </View>
+
                   {product.popular ? (
                     <Pill
                       label="Popular"
@@ -136,10 +150,14 @@ export default function ProductList() {
                   variant="caption"
                   color="textMuted"
                   style={styles.description}
+                  numberOfLines={3}
                 >
                   {product.description}
                 </Text>
 
+                {/* The price row doubles as the affordance: a chevron on the
+                    right is what tells people the whole card is a button,
+                    which nothing on it said before. */}
                 <View style={styles.priceRow}>
                   <Text variant="productPrice">
                     {formatNaira(product.premiumMonthly)}
@@ -147,9 +165,23 @@ export default function ProductList() {
                   <Text
                     variant="caption"
                     color="textMuted"
+                    style={styles.flex}
                   >
                     / month
                   </Text>
+                  <View style={styles.cta}>
+                    <Text
+                      variant="label"
+                      color="primary"
+                    >
+                      Get a quote
+                    </Text>
+                    <Feather
+                      name="chevron-right"
+                      size={16}
+                      color={colors.primary}
+                    />
+                  </View>
                 </View>
               </Pressable>
             ))}
@@ -177,14 +209,17 @@ const styles = StyleSheet.create({
     padding: 18,
     marginBottom: 12,
   },
-  pressed: { opacity: 0.85 },
+  // A visible press: the old 0.85 opacity was almost imperceptible on a
+  // white card, so the card did not feel like a control.
+  pressed: { opacity: 0.9, backgroundColor: colors.field, transform: [{ scale: 0.995 }] },
   cardTop: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 12,
-    marginBottom: 8,
+    marginBottom: 10,
   },
+  cta: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   name: { fontFamily: fonts.bodySemi, fontSize: 16, lineHeight: 22 },
   description: { fontSize: 13, lineHeight: 20, marginBottom: 14 },
-  priceRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6 },
+  priceRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
 });

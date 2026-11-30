@@ -1,6 +1,9 @@
+import { sendPasswordResetCode } from '@/api/auth';
+import { messageFor } from '@/api/errors';
 import { BackButton } from '@/components/ui/BackButton';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { StatusRow } from '@/components/ui/StatusRow';
 import { Text } from '@/components/ui/Text';
 import { colors, sizes } from '@/theme';
 import { useRouter } from 'expo-router';
@@ -13,8 +16,28 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export default function ForgotPassword() {
   const router = useRouter();
   const [email, setEmail] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const canSubmit = EMAIL_PATTERN.test(email);
+  const canSubmit = EMAIL_PATTERN.test(email) && !sending;
+
+  const submit = async () => {
+    if (!canSubmit) return;
+    setSending(true);
+    setError(null);
+
+    try {
+      await sendPasswordResetCode(email);
+      router.push({
+        pathname: '/auth/forgot-password/verify',
+        params: { email },
+      });
+    } catch (caught) {
+      setError(messageFor(caught));
+    } finally {
+      setSending(false);
+    }
+  };
 
   return (
     <SafeAreaView
@@ -34,8 +57,8 @@ export default function ForgotPassword() {
               variant="body"
               color="textMuted"
             >
-              Enter the email on your account and we&apos;ll send you a 6-digit
-              code.
+              Enter the email on your account and we&apos;ll email you a link
+              to set a new one.
             </Text>
           </View>
 
@@ -51,19 +74,23 @@ export default function ForgotPassword() {
             textContentType="username"
             autoFocus
           />
+
+          {error ? (
+            <View style={styles.status}>
+              <StatusRow
+                tone="error"
+                title={error}
+              />
+            </View>
+          ) : null}
         </View>
 
         <View style={styles.footer}>
           <Button
-            title="Send code"
+            title="Send reset link"
             disabled={!canSubmit}
-            // Params carry the address forward so the next screen can show it.
-            onPress={() =>
-              router.push({
-                pathname: '/auth/forgot-password/verify',
-                params: { email },
-              })
-            }
+            loading={sending}
+            onPress={() => void submit()}
           />
         </View>
       </KeyboardAvoidingView>
@@ -76,6 +103,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   body: { flex: 1, paddingHorizontal: sizes.screenPaddingAuth },
   intro: { gap: 8, marginTop: 8, marginBottom: 28 },
+  status: { marginTop: 16 },
   footer: {
     paddingHorizontal: sizes.screenPaddingAuth,
     paddingTop: 12,

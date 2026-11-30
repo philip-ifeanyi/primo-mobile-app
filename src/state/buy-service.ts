@@ -80,6 +80,8 @@ export type Product = {
    * as `subCode`; empty for every other category.
    */
   subCodes: string[];
+  /** The product's own artwork, which the catalogue carries per product. */
+  imageUrl: string | null;
   /**
    * Built per quote, because own-damage cover is the sum insured. Empty for
    * a product that came from the API, which carries no cover breakdown.
@@ -106,6 +108,7 @@ export const PRODUCTS: Product[] = [
     premiumMonthly: 9750,
     popular: true,
     subCodes: [],
+    imageUrl: null,
     coverLines: (value) => [
       { label: 'Own damage', value: formatNaira(value) },
       { label: 'Third-party property', value: formatNaira(3_000_000) },
@@ -123,6 +126,7 @@ export const PRODUCTS: Product[] = [
     description: 'Statutory third-party cover with ₦1m property damage limit.',
     premiumMonthly: 1540,
     subCodes: [],
+    imageUrl: null,
     coverLines: () => [
       { label: 'Own damage', value: 'Not covered' },
       { label: 'Third-party property', value: formatNaira(1_000_000) },
@@ -141,6 +145,7 @@ export const PRODUCTS: Product[] = [
       'Commercial use for Bolt and Uber drivers, passenger liability included.',
     premiumMonthly: 14300,
     subCodes: [],
+    imageUrl: null,
     coverLines: (value) => [
       { label: 'Own damage', value: formatNaira(value) },
       { label: 'Third-party property', value: formatNaira(3_000_000) },
@@ -166,6 +171,7 @@ export const PRODUCTS: Product[] = [
     popular: true,
     // Exercises the plan picker; a real product carries these as `subCodes`.
     subCodes: ['Bronze', 'Silver', 'Gold'],
+    imageUrl: null,
     coverLines: () => [],
   },
   {
@@ -179,6 +185,7 @@ export const PRODUCTS: Product[] = [
       'Medical emergencies, cancellation and lost luggage, anywhere you fly.',
     premiumMonthly: 7400,
     subCodes: [],
+    imageUrl: null,
     coverLines: () => [],
   },
   {
@@ -192,6 +199,7 @@ export const PRODUCTS: Product[] = [
       'Building and contents against fire, flood, burglary and storm.',
     premiumMonthly: 11200,
     subCodes: [],
+    imageUrl: null,
     coverLines: () => [],
   },
   {
@@ -204,6 +212,7 @@ export const PRODUCTS: Product[] = [
     description: 'Save to a figure, with life cover included while you do.',
     premiumMonthly: 25000,
     subCodes: [],
+    imageUrl: null,
     coverLines: () => [],
   },
   {
@@ -217,6 +226,7 @@ export const PRODUCTS: Product[] = [
       "Fees keep being paid even if you're no longer there to pay them.",
     premiumMonthly: 31000,
     subCodes: [],
+    imageUrl: null,
     coverLines: () => [],
   },
 ];
@@ -367,6 +377,7 @@ function toProduct(product: ApiProduct, categoryId: string): Product {
     description: product.description ?? '',
     premiumMonthly: product.price,
     subCodes: product.subCodes ?? [],
+    imageUrl: product.imageUrl,
     coverLines: () => [],
   };
 }
@@ -1126,6 +1137,14 @@ function recordPolicy(
     // Just paid for, so the insurer has it even if the certificate is still
     // being generated.
     status: 'PaymentCompleted',
+    statusNote: null,
+    imageUrl: null,
+    description: product.description || null,
+    quoteNumber: result.quoteId || null,
+    // The payment SDK owns the transaction, so this device does not have
+    // the gateway's own record of it. The next load from the server does.
+    payment: null,
+    startedOn: toIsoDate(start),
     premiumYearly: result.premiumYearly,
     policyNumber:
       result.quoteId ||
