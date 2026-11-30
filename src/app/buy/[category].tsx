@@ -11,7 +11,7 @@ import { useEffect } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-/** Only Motor has a priced catalogue in this batch. */
+/** Titles for the six categories the backend has quote endpoints for. */
 const CATEGORY_NAMES: Record<string, string> = {
   motor: 'Motor',
   health: 'Health & Life',
@@ -42,7 +42,11 @@ export default function ProductList() {
   // the gate sheet would send its "Not now" straight back here.
   const isGated = kyc.status !== 'approved';
 
-  const underwriters = new Set(products.map((product) => product.underwriter));
+  // The API carries no underwriter, so this is empty for real products and
+  // the count line below falls back to just the product count.
+  const underwriters = new Set(
+    products.map((product) => product.underwriter).filter(Boolean)
+  );
 
   return (
     <SafeAreaView
@@ -68,9 +72,9 @@ export default function ProductList() {
         ) : products.length === 0 ? (
           <EmptyState
             title={`${title} cover is on the way`}
-            body="We're still signing underwriters for this category. Motor cover is available today."
-            actionLabel="See Motor cover"
-            onAction={() => router.replace('/buy/motor')}
+            body="We're still signing underwriters for this category. Try another one in the meantime."
+            actionLabel="Browse other cover"
+            onAction={() => router.replace('/insurance')}
           />
         ) : (
           <>
@@ -80,32 +84,37 @@ export default function ProductList() {
               style={styles.count}
             >
               {products.length}{' '}
-              {products.length === 1 ? 'product' : 'products'} from{' '}
-              {underwriters.size}{' '}
-              {underwriters.size === 1 ? 'underwriter' : 'underwriters'}
+              {products.length === 1 ? 'product' : 'products'}
+              {underwriters.size
+                ? ` from ${underwriters.size} ${underwriters.size === 1 ? 'underwriter' : 'underwriters'}`
+                : ''}
             </Text>
 
             {products.map((product) => (
               <Pressable
                 key={product.id}
                 onPress={() => {
-                  // Drops anything left from a previous quote.
-                  startQuote(product.id);
+                  // Drops anything left from a previous quote. The category
+                  // goes with it, so the quote knows which form to show and
+                  // which of the six endpoints to price against.
+                  startQuote(product.id, category);
                   router.push('/buy/quote');
                 }}
                 accessibilityRole="button"
-                accessibilityLabel={`${product.name} by ${product.underwriter}, ${formatNaira(product.premiumMonthly)} a month`}
+                accessibilityLabel={`${product.name}${product.underwriter ? ` by ${product.underwriter}` : ''}, ${formatNaira(product.premiumMonthly)} a month`}
                 style={({ pressed }) => [styles.card, pressed && styles.pressed]}
               >
                 <View style={styles.cardTop}>
                   <View style={styles.flex}>
                     <Text style={styles.name}>{product.name}</Text>
-                    <Text
-                      variant="caption"
-                      color="textMuted"
-                    >
-                      {product.underwriter}
-                    </Text>
+                    {product.underwriter ? (
+                      <Text
+                        variant="caption"
+                        color="textMuted"
+                      >
+                        {product.underwriter}
+                      </Text>
+                    ) : null}
                   </View>
                   {product.popular ? (
                     <Pill

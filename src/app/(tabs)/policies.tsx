@@ -2,7 +2,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
 import { TabScreen } from '@/components/ui/TabScreen';
 import { Text } from '@/components/ui/Text';
-import { formatNaira, useAppState } from '@/state/app';
+import { formatNairaOrDash, useAppState } from '@/state/app';
 import { colors, fonts, radius } from '@/theme';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -87,7 +87,7 @@ export default function Policies() {
                     Cover
                   </Text>
                   <Text style={styles.columnValue}>
-                    {formatNaira(policy.coverAmount)}
+                    {formatNairaOrDash(policy.coverAmount)}
                   </Text>
                 </View>
                 <View style={styles.flex}>

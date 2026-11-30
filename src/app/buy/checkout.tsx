@@ -8,7 +8,8 @@ import {
   useAppState,
   type PaymentFrequency,
 } from '@/state/app';
-import { amountDue, productById } from '@/state/buy-service';
+import { catalogueHref } from '@/state/buy-routes';
+import { amountDue, insuredSummary, productById } from '@/state/buy-service';
 import { colors, fonts, radius, sizes } from '@/theme';
 import { Redirect, useRouter } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -20,9 +21,10 @@ export default function Checkout() {
   const user = useAppState((state) => state.user);
   const product = productById(quote.productId);
 
-  if (!product || !quote.result) return <Redirect href="/buy/motor" />;
+  if (!product || !quote.result) return <Redirect href={catalogueHref(quote.category)} />;
 
-  const { result, vehicle, frequency } = quote;
+  const { result, frequency } = quote;
+  const insured = insuredSummary(quote);
   const total = amountDue(result, frequency);
 
   const options: {
@@ -63,18 +65,20 @@ export default function Checkout() {
             color="textMuted"
             style={styles.underwriter}
           >
-            {product.underwriter} · {product.code}
+            {[product.underwriter, product.code].filter(Boolean).join(' · ')}
           </Text>
 
-          <View style={styles.summaryRow}>
-            <Text
-              variant="bodySm"
-              color="textMuted"
-            >
-              {vehicle.make} {vehicle.model} {vehicle.year}
-            </Text>
-            <Text style={styles.summaryValue}>{vehicle.colour}</Text>
-          </View>
+          {insured ? (
+            <View style={styles.summaryRow}>
+              <Text
+                variant="bodySm"
+                color="textMuted"
+              >
+                {insured.label}
+              </Text>
+              <Text style={styles.summaryValue}>{insured.value}</Text>
+            </View>
+          ) : null}
           <View style={styles.summaryRow}>
             <Text
               variant="bodySm"

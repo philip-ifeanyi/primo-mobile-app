@@ -39,6 +39,18 @@ export const TENANT_ID = Number.isFinite(parsedTenant) && parsedTenant > 0 ? par
 /** Anything slower than this is a hung request, not a slow one. */
 export const REQUEST_TIMEOUT_MS = 20_000;
 
+/**
+ * Quoting gets longer, because it is the one call that waits on someone else.
+ *
+ * A quote endpoint does not answer from the database: it calls the insurer's
+ * own rating service and blocks until that returns. Measured against the
+ * live backend, TravelQuote ran past the 20s default and the app gave up
+ * before the server had finished — showing a timeout for a request that was
+ * still being worked on. Raising it only for quotes keeps every other
+ * request failing fast.
+ */
+export const QUOTE_TIMEOUT_MS = 60_000;
+
 if (__DEV__ && !IS_API_CONFIGURED) {
   console.warn(
     '[api] No EXPO_PUBLIC_API_URL set — running on local stubs. ' +

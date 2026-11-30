@@ -1,13 +1,20 @@
 import {
   confirmPayment,
+  fetchAppliances,
   fetchCategories,
   fetchProducts,
+  fetchTravelCountries,
   fetchVehicleMakes,
   fetchVehicleModels,
   generatePolicyDocument,
   isPaymentSuccessful,
+  requestHealthQuote,
+  requestHomeQuote,
+  requestTargetQuote,
+  requestTravelQuote,
   requestVehicleQuote,
   type Product as ApiProduct,
+  type Quote as ApiQuote,
 } from '@/api/buy';
 import { CHANNELS } from '@/api/buy';
 import { IS_API_CONFIGURED } from '@/api/config';
@@ -23,8 +30,11 @@ import {
   type CoverLine,
   type Policy,
   type QuoteResult,
+  type QuoteState,
+  type TargetDetails,
 } from './app';
 import {
+  addDays,
   formatDayAndMonth,
   formatShortDate,
   toIsoDate,
@@ -65,8 +75,16 @@ export type Product = {
   description: string;
   premiumMonthly: number;
   popular?: boolean;
-  /** Built per quote, because own-damage cover is the vehicle's value. */
-  coverLines: (vehicleValue: number) => CoverLine[];
+  /**
+   * Plan tiers within the product, e.g. Silver / Gold. HealthQuote takes one
+   * as `subCode`; empty for every other category.
+   */
+  subCodes: string[];
+  /**
+   * Built per quote, because own-damage cover is the sum insured. Empty for
+   * a product that came from the API, which carries no cover breakdown.
+   */
+  coverLines: (coverAmount: number) => CoverLine[];
 };
 
 /**
@@ -87,6 +105,7 @@ export const PRODUCTS: Product[] = [
       'Accident, fire, theft and third-party liability up to ₦3m.',
     premiumMonthly: 9750,
     popular: true,
+    subCodes: [],
     coverLines: (value) => [
       { label: 'Own damage', value: formatNaira(value) },
       { label: 'Third-party property', value: formatNaira(3_000_000) },
@@ -103,6 +122,7 @@ export const PRODUCTS: Product[] = [
     code: 'MOT-TPP-01',
     description: 'Statutory third-party cover with ₦1m property damage limit.',
     premiumMonthly: 1540,
+    subCodes: [],
     coverLines: () => [
       { label: 'Own damage', value: 'Not covered' },
       { label: 'Third-party property', value: formatNaira(1_000_000) },
@@ -120,12 +140,84 @@ export const PRODUCTS: Product[] = [
     description:
       'Commercial use for Bolt and Uber drivers, passenger liability included.',
     premiumMonthly: 14300,
+    subCodes: [],
     coverLines: (value) => [
       { label: 'Own damage', value: formatNaira(value) },
       { label: 'Third-party property', value: formatNaira(3_000_000) },
       { label: 'Passenger liability', value: 'Included' },
       { label: 'Excess', value: formatNaira(75_000) },
     ],
+  },
+
+  // One product per remaining category, so every quote form can be walked
+  // offline. These five carry no cover breakdown on purpose: the real
+  // catalogue does not describe cover either, so the quote result falls
+  // through to `derivedCoverLines` exactly as it will in production.
+  {
+    id: 'hea-fam-01',
+    apiId: null,
+    categoryId: 'health',
+    name: 'Family Health Plan',
+    underwriter: 'Hygeia HMO',
+    code: 'HEA-FAM-01',
+    description:
+      'Outpatient, inpatient and maternity cover at over 300 hospitals.',
+    premiumMonthly: 18500,
+    popular: true,
+    // Exercises the plan picker; a real product carries these as `subCodes`.
+    subCodes: ['Bronze', 'Silver', 'Gold'],
+    coverLines: () => [],
+  },
+  {
+    id: 'tra-wld-01',
+    apiId: null,
+    categoryId: 'travel',
+    name: 'Worldwide Travel',
+    underwriter: 'Leadway Assurance',
+    code: 'TRA-WLD-01',
+    description:
+      'Medical emergencies, cancellation and lost luggage, anywhere you fly.',
+    premiumMonthly: 7400,
+    subCodes: [],
+    coverLines: () => [],
+  },
+  {
+    id: 'hom-hld-01',
+    apiId: null,
+    categoryId: 'home',
+    name: 'Householder Cover',
+    underwriter: 'AXA Mansard',
+    code: 'HOM-HLD-01',
+    description:
+      'Building and contents against fire, flood, burglary and storm.',
+    premiumMonthly: 11200,
+    subCodes: [],
+    coverLines: () => [],
+  },
+  {
+    id: 'sav-tgt-01',
+    apiId: null,
+    categoryId: 'savings',
+    name: 'Target Savings',
+    underwriter: 'Custodian Life',
+    code: 'SAV-TGT-01',
+    description: 'Save to a figure, with life cover included while you do.',
+    premiumMonthly: 25000,
+    subCodes: [],
+    coverLines: () => [],
+  },
+  {
+    id: 'edu-fee-01',
+    apiId: null,
+    categoryId: 'education',
+    name: 'School Fees Plan',
+    underwriter: 'Custodian Life',
+    code: 'EDU-FEE-01',
+    description:
+      "Fees keep being paid even if you're no longer there to pay them.",
+    premiumMonthly: 31000,
+    subCodes: [],
+    coverLines: () => [],
   },
 ];
 
@@ -149,6 +241,33 @@ const FIXTURE_MAKES = [
   'Peugeot',
 ];
 
+/**
+ * Offline fallbacks for GetTravelCountries and Applicance/GetAll.
+ *
+ * Short lists on purpose — enough to exercise the pickers, not an attempt to
+ * mirror an insurer's schedule.
+ */
+const FIXTURE_COUNTRIES: { code: string; name: string }[] = [
+  { code: 'GB', name: 'United Kingdom' },
+  { code: 'US', name: 'United States' },
+  { code: 'AE', name: 'United Arab Emirates' },
+  { code: 'FR', name: 'France' },
+  { code: 'ZA', name: 'South Africa' },
+  { code: 'GH', name: 'Ghana' },
+  { code: 'CA', name: 'Canada' },
+];
+
+const FIXTURE_APPLIANCES = [
+  'Television',
+  'Refrigerator',
+  'Washing machine',
+  'Air conditioner',
+  'Generator',
+  'Laptop',
+  'Sound system',
+  'Microwave',
+];
+
 /** Offline fallback for Insurance/GetVehicleModel, keyed by the name above. */
 const FIXTURE_MODELS: Record<string, string[]> = {
   Toyota: ['Corolla', 'Camry', 'RAV4', 'Hilux', 'Highlander', 'Avensis'],
@@ -167,6 +286,8 @@ const FIXTURE_MODELS: Record<string, string[]> = {
 
 export type MakeOption = { id: string; name: string };
 export type ModelOption = { id: string; name: string };
+/** `id` is the country code, `name` the country name the API wants sent. */
+export type CountryOption = { id: string; name: string };
 
 type Catalogue = {
   /** Keyed by the category id the screens route on. */
@@ -174,9 +295,23 @@ type Catalogue = {
   makes: MakeOption[];
   /** Keyed by make id, because that is what the models endpoint takes. */
   models: Record<string, ModelOption[]>;
+  /**
+   * Travel destinations, keyed by the catalogue's product id. Per product
+   * rather than global: GetTravelCountries takes a ProductId, because a
+   * Schengen plan and a worldwide plan do not cover the same countries.
+   */
+  travelCountries: Record<string, CountryOption[]>;
+  /** Household items a home policy can itemise. */
+  appliances: string[];
 };
 
-let catalogue: Catalogue = { products: {}, makes: [], models: {} };
+let catalogue: Catalogue = {
+  products: {},
+  makes: [],
+  models: {},
+  travelCountries: {},
+  appliances: [],
+};
 
 const listeners = new Set<() => void>();
 
@@ -205,9 +340,13 @@ export function useCatalogue<T>(select: (catalogue: Catalogue) => T): T {
 /**
  * The API gives a product a name, code, description and price, but no
  * underwriter and no cover breakdown — both of which the design shows. The
- * underwriter is left blank rather than invented, and the cover lines are
- * derived from the vehicle's value, which is the one figure that is genuinely
- * known. Whoever owns the catalogue needs to supply the rest.
+ * underwriter is left blank rather than invented.
+ *
+ * `coverLines` is deliberately empty: the catalogue does not say what a
+ * product covers, and the previous version of this function invented an
+ * "Own damage" row for every product, which is wrong for five of the six
+ * categories. When this is empty the quote result falls back to
+ * `derivedCoverLines`, which only restates figures the customer typed.
  */
 function toProduct(product: ApiProduct, categoryId: string): Product {
   return {
@@ -219,9 +358,8 @@ function toProduct(product: ApiProduct, categoryId: string): Product {
     code: product.code,
     description: product.description ?? '',
     premiumMonthly: product.price,
-    coverLines: (vehicleValue: number) => [
-      { label: 'Own damage', value: formatNaira(vehicleValue) },
-    ],
+    subCodes: product.subCodes ?? [],
+    coverLines: () => [],
   };
 }
 
@@ -267,6 +405,41 @@ function normalise(value: string): string {
 /** Resolved once per launch; the category list does not change mid-session. */
 let categoryIds: Record<string, number> | null = null;
 
+/**
+ * Slugs that have no category of their own on the backend.
+ *
+ * Category/GetAllCategories returns four categories — Home, Motor,
+ * Health & Life and Travel — but Insurance/ exposes six quote endpoints.
+ * The two extra ones are not unused: "Education Target Insurance" and
+ * "Savings plan" are real, purchasable products, filed under Health & Life
+ * because there is nowhere else to put them.
+ *
+ * That leaves no category to route on, and routing on the category alone
+ * would price a savings plan through HealthQuote — wrong endpoint, wrong
+ * payload. (The web portal has this bug today: it maps category *name* to
+ * form and expects "Savings Insurance" and "Education Insurance" categories
+ * that this backend does not have, so both products fall through to the
+ * health form.)
+ *
+ * So those two tiles borrow the Health & Life category and filter it down,
+ * and Health & Life excludes what they take. Every product then appears
+ * under exactly one tile, and every tile has exactly one quote endpoint.
+ *
+ * ASSUMPTION, not contract: nothing in swagger or in the catalogue says
+ * which endpoint prices which product. These two names line up one-to-one
+ * with EducationTargetQuote and SavingsQuote, which is the best evidence
+ * available, but it is worth confirming with whoever owns the catalogue —
+ * and the right fix is a category per product line, set in the admin panel.
+ */
+const BORROWED_CATEGORIES: {
+  slug: string;
+  from: string;
+  match: RegExp;
+}[] = [
+  { slug: 'education', from: 'health', match: /education/i },
+  { slug: 'savings', from: 'health', match: /savings/i },
+];
+
 /** GET Product/GetAll?CategoryId= — falls back to the fixtures. */
 export async function loadProducts(categoryId: string): Promise<void> {
   if (!IS_API_CONFIGURED) {
@@ -276,9 +449,36 @@ export async function loadProducts(categoryId: string): Promise<void> {
   }
 
   try {
-    const resolved = await resolveCategoryId(categoryId);
+    const borrowed = BORROWED_CATEGORIES.find(
+      (rule) => rule.slug === categoryId
+    );
+    const resolved = await resolveCategoryId(borrowed?.from ?? categoryId);
+
+    // No category and nothing to borrow from. Calling Product/GetAll without
+    // a CategoryId would return the *entire* shop under one heading, which
+    // is worse than an empty list, so show nothing and let the screen's
+    // empty state say so.
+    if (resolved === undefined) {
+      catalogue.products[categoryId] = [];
+      emitCatalogue();
+      return;
+    }
+
     const products = await fetchProducts(resolved);
-    catalogue.products[categoryId] = products.map((product) =>
+
+    const wanted = borrowed
+      ? // Borrowing: take only what this tile claims.
+        products.filter((product) => borrowed.match.test(product.name))
+      : // Lending: give up whatever another tile claims from us.
+        products.filter(
+          (product) =>
+            !BORROWED_CATEGORIES.some(
+              (rule) =>
+                rule.from === categoryId && rule.match.test(product.name)
+            )
+        );
+
+    catalogue.products[categoryId] = wanted.map((product) =>
       toProduct(product, categoryId)
     );
   } catch {
@@ -335,6 +535,58 @@ export async function loadVehicleModels(makeId: string): Promise<void> {
 }
 
 /**
+ * GET Insurance/GetTravelCountries?ProductId=
+ *
+ * Keyed by the catalogue's own product id rather than the backend's numeric
+ * one, so a fixture product — which has no backend id at all — still gets a
+ * list to pick from. The numeric id is looked up here and only used for the
+ * request.
+ */
+export async function loadTravelCountries(productId: string): Promise<void> {
+  if (catalogue.travelCountries[productId]) return;
+
+  const apiId = productById(productId)?.apiId ?? null;
+
+  if (!IS_API_CONFIGURED || apiId === null) {
+    catalogue.travelCountries[productId] = FIXTURE_COUNTRIES.map((country) => ({
+      id: country.code,
+      name: country.name,
+    }));
+    emitCatalogue();
+    return;
+  }
+
+  try {
+    const countries = await fetchTravelCountries(apiId);
+    catalogue.travelCountries[productId] = countries.map((country) => ({
+      id: country.countryCode,
+      name: country.countryName,
+    }));
+  } catch {
+    catalogue.travelCountries[productId] = [];
+  }
+  emitCatalogue();
+}
+
+/** GET Applicance/GetAll */
+export async function loadAppliances(): Promise<void> {
+  if (catalogue.appliances.length) return;
+
+  if (!IS_API_CONFIGURED) {
+    catalogue.appliances = FIXTURE_APPLIANCES;
+    emitCatalogue();
+    return;
+  }
+
+  try {
+    catalogue.appliances = await fetchAppliances();
+  } catch {
+    catalogue.appliances = [];
+  }
+  emitCatalogue();
+}
+
+/**
  * Stable empty arrays and memoised fixture slices.
  *
  * These feed useSyncExternalStore's getSnapshot, which must return the same
@@ -344,6 +596,7 @@ export async function loadVehicleModels(makeId: string): Promise<void> {
  * loop" and which can genuinely loop.
  */
 const EMPTY_MODELS: ModelOption[] = [];
+const EMPTY_COUNTRIES: CountryOption[] = [];
 const fixtureProducts: Record<string, Product[]> = {};
 
 function fixtureProductsFor(categoryId: string): Product[] {
@@ -375,26 +628,311 @@ export function modelsFor(makeId: string | null): ModelOption[] {
   return catalogue.models[makeId] ?? EMPTY_MODELS;
 }
 
-export const BODY_TYPES = ['Saloon', 'SUV', 'Bus', 'Pick-up'] as const;
-
-function addDays(from: Date, days: number) {
-  return new Date(from.getFullYear(), from.getMonth(), from.getDate() + days);
+export function travelCountriesFor(
+  productId: string | null
+): CountryOption[] {
+  if (!productId) return EMPTY_COUNTRIES;
+  return catalogue.travelCountries[productId] ?? EMPTY_COUNTRIES;
 }
+
+export function applianceNames(): string[] {
+  return catalogue.appliances;
+}
+
+/** The contribution frequencies offered for Savings and Education. */
+export const FREQUENCIES = ['Monthly', 'Quarterly', 'Annually'] as const;
+
+export const BODY_TYPES = ['Saloon', 'SUV', 'Bus', 'Pick-up'] as const;
 
 /** Five digits, so quote and policy references look like the real thing. */
 function reference() {
   return String(Math.floor(10000 + Math.random() * 90000));
 }
 
+/* ------------------------------------------------- cover amount and lines */
+
+/**
+ * The sum insured a policy records, which differs per product.
+ *
+ * Health and Travel return null rather than 0: the customer declares no sum
+ * insured for either, and a policy card reading "₦0 cover amount" is a lie
+ * where "—" is the truth. Policy.coverAmount is nullable for this reason.
+ */
+export function coverAmountFor(quote: QuoteState): number | null {
+  switch (quote.kind) {
+    case 'motor':
+      return quote.value;
+    case 'home': {
+      const contents = quote.home.items.reduce(
+        (total, item) => total + item.itemValue,
+        0
+      );
+      if (quote.home.buildingValue === null && contents === 0) return null;
+      return (quote.home.buildingValue ?? 0) + contents;
+    }
+    case 'savings':
+    case 'education':
+      return quote.target.sumAssured;
+    case 'health':
+    case 'travel':
+      return null;
+  }
+}
+
+/**
+ * "What's covered", built from what the customer actually entered.
+ *
+ * Used whenever the product itself carries no cover breakdown, which is
+ * every product that came from the API — the catalogue does not describe
+ * cover. These rows therefore restate the inputs rather than asserting
+ * limits the backend never sent. Nothing here is invented.
+ */
+function derivedCoverLines(quote: QuoteState): CoverLine[] {
+  switch (quote.kind) {
+    case 'motor':
+      return [
+        { label: 'Insured value', value: formatNaira(quote.value ?? 0) },
+        { label: 'Body type', value: quote.bodyType ?? '—' },
+        {
+          label: 'Use',
+          value: quote.vehicle.isCommercial ? 'Commercial' : 'Private',
+        },
+      ];
+
+    case 'health':
+      return [{ label: 'Plan', value: quote.health.subCode ?? '—' }];
+
+    case 'travel':
+      return [
+        { label: 'Destination', value: quote.travel.destination ?? '—' },
+        {
+          label: 'Departure',
+          value: formatShortDate(quote.travel.departureDate) ?? '—',
+        },
+        {
+          label: 'Return',
+          value: formatShortDate(quote.travel.arrivalDate) ?? '—',
+        },
+      ];
+
+    case 'home': {
+      const contents = quote.home.items.reduce(
+        (total, item) => total + item.itemValue,
+        0
+      );
+      const lines: CoverLine[] = [
+        {
+          label: 'Building',
+          value: formatNaira(quote.home.buildingValue ?? 0),
+        },
+      ];
+      if (quote.home.items.length) {
+        lines.push({
+          label: `Contents (${quote.home.items.length})`,
+          value: formatNaira(contents),
+        });
+      }
+      lines.push({ label: 'Location', value: quote.home.city || '—' });
+      return lines;
+    }
+
+    case 'savings':
+    case 'education': {
+      const { target } = quote;
+      const lines: CoverLine[] = [
+        { label: 'Target sum', value: formatNaira(target.sumAssured ?? 0) },
+        {
+          label: 'Term',
+          value: target.duration ? `${target.duration} years` : '—',
+        },
+        { label: 'Contributions', value: target.frequency },
+      ];
+      if (target.lifeCover) {
+        lines.push({
+          label: 'Life cover',
+          value: formatNaira(target.lifeCover),
+        });
+      }
+      if (target.criticalIllnessCover) {
+        lines.push({
+          label: 'Critical illness',
+          value: formatNaira(target.criticalIllnessCover),
+        });
+      }
+      if (target.permanentDisability) {
+        lines.push({
+          label: 'Permanent disability',
+          value: formatNaira(target.permanentDisability),
+        });
+      }
+      return lines;
+    }
+  }
+}
+
+/**
+ * One line naming what is being insured, for the checkout summary.
+ *
+ * Null when there is nothing worth restating — the checkout then simply
+ * omits the row rather than printing an empty one, which is what the
+ * motor-only version did for every other category.
+ */
+export function insuredSummary(quote: QuoteState): CoverLine | null {
+  switch (quote.kind) {
+    case 'motor': {
+      const { vehicle } = quote;
+      const name = [vehicle.make, vehicle.model, vehicle.year]
+        .filter(Boolean)
+        .join(' ');
+      return name ? { label: name, value: vehicle.colour } : null;
+    }
+    case 'health':
+      return quote.health.subCode
+        ? { label: 'Plan', value: quote.health.subCode }
+        : null;
+    case 'travel':
+      return quote.travel.destination
+        ? { label: 'Destination', value: quote.travel.destination }
+        : null;
+    case 'home':
+      return quote.home.city
+        ? { label: 'Property', value: quote.home.city }
+        : null;
+    case 'savings':
+    case 'education':
+      return quote.target.sumAssured !== null
+        ? { label: 'Target', value: formatNaira(quote.target.sumAssured) }
+        : null;
+  }
+}
+
+/** The product's own breakdown when it has one, else the customer's inputs. */
+function coverLinesFor(quote: QuoteState, product: Product): CoverLine[] {
+  const declared = product.coverLines(coverAmountFor(quote) ?? 0);
+  return declared.length ? declared : derivedCoverLines(quote);
+}
+
+/* ------------------------------------------------------------------ quote */
+
+/** Amounts are doubles on the DTOs; an empty field means nothing declared. */
+function targetPayload(target: TargetDetails) {
+  return {
+    frequency: target.frequency,
+    duration: target.duration ?? 0,
+    sumAssured: target.sumAssured ?? 0,
+    lifeCover: target.lifeCover ?? 0,
+    criticalIllnessCover: target.criticalIllnessCover ?? 0,
+    permanentDisability: target.permanentDisability ?? 0,
+  };
+}
+
+/**
+ * Sends the quote to the endpoint its category belongs to.
+ *
+ * Returns null — rather than throwing — when the quote is not complete
+ * enough to send, so the caller can put the user back on the form instead of
+ * showing them an error for something they simply have not filled in yet.
+ * The forms already enforce this, so reaching a null here means a deep link
+ * or a resumed flow, not ordinary use.
+ */
+async function sendQuote(
+  quote: QuoteState,
+  productId: number
+): Promise<ApiQuote | null> {
+  const base = {
+    productId,
+    userId: peekUserId() ?? 0,
+    signature: quote.signature.trim(),
+  };
+
+  switch (quote.kind) {
+    case 'motor': {
+      const { vehicle } = quote;
+      if (!vehicle.makeId || !vehicle.modelId || quote.value === null) {
+        return null;
+      }
+      return requestVehicleQuote({
+        ...base,
+        vehicle: {
+          registrationNo: vehicle.registrationNo,
+          makeId: vehicle.makeId,
+          modelId: vehicle.modelId,
+          chassisNo: vehicle.chassisNo,
+          engineNo: vehicle.engineNo,
+          bodyType: quote.bodyType ?? '',
+          colour: vehicle.colour,
+          manuYear: Number(vehicle.year) || 0,
+          value: quote.value,
+          isCommercial: vehicle.isCommercial,
+        },
+      });
+    }
+
+    case 'health':
+      // An empty subCode is legitimate: the DTO marks it nullable, and a
+      // product with no `subCodes` has no tier to choose. The form only
+      // requires a choice when the product actually offers one.
+      return requestHealthQuote({
+        ...base,
+        subCode: quote.health.subCode ?? '',
+      });
+
+    case 'travel': {
+      const { travel } = quote;
+      if (!travel.destination || !travel.departureDate || !travel.arrivalDate) {
+        return null;
+      }
+      return requestTravelQuote({
+        ...base,
+        destination: travel.destination,
+        passportNo: travel.passportNo.trim(),
+        departureDate: travel.departureDate,
+        arrivalDate: travel.arrivalDate,
+      });
+    }
+
+    case 'home': {
+      const { home } = quote;
+      if (home.buildingValue === null) return null;
+      return requestHomeQuote({
+        ...base,
+        building: {
+          description: home.description.trim(),
+          location: home.location.trim(),
+          state: home.state.trim(),
+          city: home.city.trim(),
+          buildingValue: home.buildingValue,
+          items: home.items,
+        },
+      });
+    }
+
+    case 'savings':
+      return requestTargetQuote({
+        ...base,
+        endpoint: 'SavingsQuote',
+        target: targetPayload(quote.target),
+      });
+
+    case 'education':
+      return requestTargetQuote({
+        ...base,
+        endpoint: 'EducationTargetQuote',
+        target: targetPayload(quote.target),
+      });
+  }
+}
+
 /**
  * Prices the quote currently in state.
  *
- * POST Insurance/VehicleQuote. The endpoint takes an array of vehicles even
- * though the flow quotes one at a time, and it wants the insurer's own make
- * and model ids rather than the names the UI shows — hence makeId/modelId on
- * the vehicle. `signature` is the customer's full name, typed on the quote
- * step — not a cryptographic signature. The portal collects it the same way,
- * as the first field of all sixteen of its quote forms.
+ * One of six POSTs under Insurance/, chosen by the quote's kind — see
+ * `sendQuote`. All six answer with the same QuotationDto, so everything
+ * after the request is shared.
+ *
+ * `signature` is the customer's full name, typed on the quote step — not a
+ * cryptographic signature. The portal collects it the same way, as the first
+ * field of every one of its quote forms.
  *
  * The response carries `totalPremium` for the term, not a monthly figure, so
  * the monthly number shown in the UI is derived rather than quoted.
@@ -402,7 +940,7 @@ function reference() {
 export async function priceQuote(): Promise<QuoteResult | null> {
   const quote = readQuote();
   const product = productById(quote.productId);
-  if (!product || quote.value === null) return null;
+  if (!product) return null;
 
   // No API, or a fixture product with no backend id: price from the fixture.
   if (!IS_API_CONFIGURED || product.apiId === null) {
@@ -414,32 +952,14 @@ export async function priceQuote(): Promise<QuoteResult | null> {
       premiumMonthly: product.premiumMonthly,
       premiumYearly: product.premiumMonthly * 12,
       validUntil: toIsoDate(addDays(today(), QUOTE_VALID_DAYS)),
-      cover: product.coverLines(quote.value),
+      cover: coverLinesFor(quote, product),
     };
     setQuote({ result });
     return result;
   }
 
-  const { vehicle } = quote;
-  if (!vehicle.makeId || !vehicle.modelId) return null;
-
-  const quoted = await requestVehicleQuote({
-    productId: product.apiId,
-    userId: peekUserId() ?? 0,
-    signature: quote.signature.trim(),
-    vehicle: {
-      registrationNo: vehicle.registrationNo,
-      makeId: vehicle.makeId,
-      modelId: vehicle.modelId,
-      chassisNo: vehicle.chassisNo,
-      engineNo: vehicle.engineNo,
-      bodyType: quote.bodyType ?? '',
-      colour: vehicle.colour,
-      manuYear: Number(vehicle.year) || 0,
-      value: quote.value,
-      isCommercial: vehicle.isCommercial,
-    },
-  });
+  const quoted = await sendQuote(quote, product.apiId);
+  if (!quoted) return null;
 
   const yearly = quoted.totalPremium;
   const result: QuoteResult = {
@@ -449,7 +969,7 @@ export async function priceQuote(): Promise<QuoteResult | null> {
     premiumMonthly: Math.round(yearly / 12),
     premiumYearly: yearly,
     validUntil: toIsoDate(addDays(today(), QUOTE_VALID_DAYS)),
-    cover: product.coverLines(quote.value),
+    cover: coverLinesFor(quote, product),
   };
 
   setQuote({ result });
@@ -486,11 +1006,13 @@ export async function issuePolicyForPaidQuote(
 ): Promise<PaymentOutcome | null> {
   const quote = readQuote();
   const product = productById(quote.productId);
-  if (!product || !quote.result || quote.value === null) return null;
+  if (!product || !quote.result) return null;
+
+  const cover = coverAmountFor(quote);
 
   if (!IS_API_CONFIGURED || quote.result.id === 0) {
     await new Promise((resolve) => setTimeout(resolve, PAYMENT_DELAY_MS));
-    return recordPolicy(product, quote.result, quote.value, quote.frequency);
+    return recordPolicy(product, quote.result, cover, quote.frequency);
   }
 
   // Trust the server over the client about whether money moved.
@@ -508,7 +1030,7 @@ export async function issuePolicyForPaidQuote(
   const outcome = recordPolicy(
     product,
     quote.result,
-    quote.value,
+    cover,
     quote.frequency,
     document.policyUrl ?? document.certificateUrl ?? null
   );
@@ -528,7 +1050,7 @@ function paymentChannel(): number {
 function recordPolicy(
   product: Product,
   result: QuoteResult,
-  value: number,
+  coverAmount: number | null,
   frequency: 'monthly' | 'one_off',
   documentUrl: string | null = null
 ): PaymentOutcome {
@@ -549,8 +1071,10 @@ function recordPolicy(
     name: product.name,
     underwriter: product.underwriter,
     policyNumber:
-      result.quoteId || `PRM/MOT/${start.getFullYear()}/${reference()}`,
-    coverAmount: value,
+      result.quoteId ||
+      // Only reached offline, where there is no insurer reference to show.
+      `PRM/${product.code || 'GEN'}/${start.getFullYear()}/${reference()}`,
+    coverAmount,
     premiumMonthly: result.premiumMonthly,
     nextDebit: formatShortDate(toIsoDate(nextDebit)) ?? '',
     expires: formatShortDate(toIsoDate(expires)) ?? '',

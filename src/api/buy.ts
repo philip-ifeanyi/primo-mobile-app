@@ -8,7 +8,7 @@
  * returns ABP's paged `{ totalCount, items }` envelope.
  */
 import { request } from './client';
-import { IS_API_CONFIGURED } from './config';
+import { IS_API_CONFIGURED, QUOTE_TIMEOUT_MS } from './config';
 import { ApiError } from './errors';
 
 /* ------------------------------------------------------------------ enums */
@@ -132,36 +132,214 @@ export type Quote = {
 };
 
 /**
- * POST services/app/Insurance/VehicleQuote
+ * The six quote endpoints, and the one thing they have in common.
  *
- * Takes an array of vehicles even though the flow quotes one at a time, and
- * `signature` is a required string on the DTO. The quote's `id` is what
- * GeneratePolicyDocument later wants as `quoteId`.
+ * Insurance/ exposes exactly six: VehicleQuote, HealthQuote, HomeQuote,
+ * TravelQuote, SavingsQuote and EducationTargetQuote. Their request bodies
+ * differ completely, but all six return the same QuotationDto, so there is
+ * one response type and one place that decides whether a quote came back.
+ *
+ * The portal's API layer also declares ten more — AgricQuote, AllRiskQuote,
+ * MobilePhoneQuote, PersonalAccidentQuote, HospitalCashQuote,
+ * FidelityGuaranteeQuote, GeneralLiabilityQuote, ArrivalPackQuote,
+ * PlanBQuote and TuracoQuote. They are not implemented on this backend: each
+ * answers a POST with 302 to /Error?statusCode=404, exactly as a route that
+ * was never registered does. They are not stubbed here, because a client
+ * stub for a server route that does not exist is worse than nothing.
  */
-export async function requestVehicleQuote(input: {
-  productId: number;
-  userId: number;
-  signature: string;
-  vehicle: VehicleInput;
-}): Promise<Quote> {
+async function postQuote(
+  path: string,
+  body: Record<string, unknown>
+): Promise<Quote> {
   if (!IS_API_CONFIGURED) {
     throw new ApiError('offline', 'No API configured.');
   }
 
-  const result = await request<Quote>('/services/app/Insurance/VehicleQuote', {
+  const result = await request<Quote>(`/services/app/Insurance/${path}`, {
     method: 'POST',
-    body: {
-      productId: input.productId,
-      userId: input.userId,
-      signature: input.signature,
-      vehicles: [input.vehicle],
-    },
+    body,
+    timeoutMs: QUOTE_TIMEOUT_MS,
   });
 
   if (!result?.id) {
     throw new ApiError('rejected', 'The insurer did not return a quote.');
   }
   return result;
+}
+
+/** Fields every quote body carries. */
+type QuoteBase = {
+  productId: number;
+  userId: number;
+  signature: string;
+};
+
+/**
+ * POST services/app/Insurance/VehicleQuote
+ *
+ * Takes an array of vehicles even though the flow quotes one at a time, and
+ * `signature` is a required string on the DTO. The quote's `id` is what
+ * GeneratePolicyDocument later wants as `quoteId`.
+ */
+export async function requestVehicleQuote(
+  input: QuoteBase & { vehicle: VehicleInput }
+): Promise<Quote> {
+  return postQuote('VehicleQuote', {
+    productId: input.productId,
+    userId: input.userId,
+    signature: input.signature,
+    vehicles: [input.vehicle],
+  });
+}
+
+/**
+ * POST services/app/Insurance/HealthQuote
+ *
+ * `subCode` is the plan tier within the product — the values come from the
+ * product's own `subCodes`. The portal hardcodes "Silver" here; sending a
+ * code the product does not offer is how you get priced for a plan the
+ * customer did not choose, so this takes it as an argument instead.
+ */
+export async function requestHealthQuote(
+  input: QuoteBase & { subCode: string }
+): Promise<Quote> {
+  return postQuote('HealthQuote', {
+    productId: input.productId,
+    userId: input.userId,
+    signature: input.signature,
+    subCode: input.subCode,
+  });
+}
+
+export type BuildingInput = {
+  description: string;
+  location: string;
+  state: string;
+  city: string;
+  buildingValue: number;
+  items: { itemDesc: string; itemValue: number }[];
+};
+
+/**
+ * POST services/app/Insurance/HomeQuote
+ *
+ * `building` is an array, like VehicleQuote's `vehicles`, and the flow
+ * insures one home at a time. Note the nested `items` take `itemValue` as an
+ * int64 while the building's own value is a double — so item values are
+ * rounded on the way out.
+ */
+export async function requestHomeQuote(
+  input: QuoteBase & { building: BuildingInput }
+): Promise<Quote> {
+  return postQuote('HomeQuote', {
+    productId: input.productId,
+    userId: input.userId,
+    signature: input.signature,
+    building: [
+      {
+        ...input.building,
+        items: input.building.items.map((item) => ({
+          itemDesc: item.itemDesc,
+          itemValue: Math.round(item.itemValue),
+        })),
+      },
+    ],
+  });
+}
+
+/**
+ * POST services/app/Insurance/TravelQuote
+ *
+ * Two spellings to be careful of, both the backend's: the field is
+ * `depaturedate`, not `departuredate`, and both dates are lowercase. They
+ * are date-times on the DTO, so a plain yyyy-mm-dd is widened to midnight.
+ */
+export async function requestTravelQuote(
+  input: QuoteBase & {
+    destination: string;
+    passportNo: string;
+    /** ISO yyyy-mm-dd. */
+    departureDate: string;
+    arrivalDate: string;
+  }
+): Promise<Quote> {
+  return postQuote('TravelQuote', {
+    productId: input.productId,
+    userId: input.userId,
+    signature: input.signature,
+    destination: input.destination,
+    passportNo: input.passportNo,
+    depaturedate: `${input.departureDate}T00:00:00`,
+    arrivaldate: `${input.arrivalDate}T00:00:00`,
+  });
+}
+
+export type TargetInput = {
+  frequency: string;
+  duration: number;
+  sumAssured: number;
+  lifeCover: number;
+  criticalIllnessCover: number;
+  permanentDisability: number;
+};
+
+/**
+ * POST services/app/Insurance/SavingsQuote and
+ * POST services/app/Insurance/EducationTargetQuote
+ *
+ * One function for two endpoints because their request bodies are identical
+ * — same nine fields, same types. Only the path differs, so the product kind
+ * picks the path and nothing else changes.
+ */
+export async function requestTargetQuote(
+  input: QuoteBase & {
+    endpoint: 'SavingsQuote' | 'EducationTargetQuote';
+    target: TargetInput;
+  }
+): Promise<Quote> {
+  return postQuote(input.endpoint, {
+    productId: input.productId,
+    userId: input.userId,
+    signature: input.signature,
+    ...input.target,
+  });
+}
+
+/* ---------------------------------------------------------- quote lookups */
+
+export type TravelCountry = { countryCode: string; countryName: string };
+
+/**
+ * GET services/app/Insurance/GetTravelCountries?ProductId=
+ *
+ * Per product, not global: a Schengen plan and a worldwide plan do not cover
+ * the same list, so this cannot be fetched once and reused.
+ */
+export async function fetchTravelCountries(
+  productId: number
+): Promise<TravelCountry[]> {
+  if (!IS_API_CONFIGURED) return [];
+  const result = await request<TravelCountry[]>(
+    `/services/app/Insurance/GetTravelCountries?ProductId=${productId}`
+  );
+  return result ?? [];
+}
+
+/**
+ * GET services/app/Applicance/GetAll
+ *
+ * The household items a home policy can itemise. "Applicance" is the
+ * backend's own spelling of the route and is not a typo here. Paged, and an
+ * item is nothing but a name — the value is whatever the customer declares.
+ */
+export async function fetchAppliances(): Promise<string[]> {
+  if (!IS_API_CONFIGURED) return [];
+  const result = await request<{ totalCount: number; items: { name: string }[] }>(
+    '/services/app/Applicance/GetAll?MaxResultCount=200'
+  );
+  return (result?.items ?? [])
+    .map((item) => item.name)
+    .filter((name): name is string => Boolean(name));
 }
 
 /* ----------------------------------------------------------------- payment */

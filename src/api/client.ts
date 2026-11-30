@@ -10,6 +10,8 @@ type RequestOptions = {
   /** Skip the Authorization header — for login and registration. */
   anonymous?: boolean;
   signal?: AbortSignal;
+  /** Overrides REQUEST_TIMEOUT_MS. Quotes wait on an insurer; see config. */
+  timeoutMs?: number;
 };
 
 /**
@@ -59,7 +61,8 @@ function abpMessage(error: AbpEnvelope<unknown>['error']): string {
 }
 
 async function send(path: string, options: RequestOptions): Promise<Response> {
-  const { method = 'GET', body, anonymous = false, signal } = options;
+  const { method = 'GET', body, anonymous = false, signal, timeoutMs } =
+    options;
 
   // Matching the portal: this ABP deployment is configured for the
   // json-patch content type and will 415 on plain application/json.
@@ -76,7 +79,10 @@ async function send(path: string, options: RequestOptions): Promise<Response> {
   // AbortController rather than Promise.race: race leaves the request running
   // and its socket open after the timeout fires.
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(
+    () => controller.abort(),
+    timeoutMs ?? REQUEST_TIMEOUT_MS
+  );
 
   // Caller cancellation (a screen unmounting) folds into the same signal.
   const onAbort = () => controller.abort();
@@ -131,11 +137,24 @@ export async function request<T>(
 
   // A rejected request arrives as 200 with success false; this is the check
   // that response.ok alone would miss.
+  //
+  // The status still decides the *kind*, because ABP sends this same
+  // envelope for a server fault as well as for a business rejection, and
+  // only the latter's message is meant for a person. Quoting shows both:
+  // a 400 carries "use a future Departure & Arrival date", which the
+  // customer can act on, while a 500 carried "Unable to connect to the
+  // remote server" — the backend's own upstream trouble, which belongs in
+  // the logs. See errors.ts, which only surfaces a server message for
+  // `rejected`.
   if (body && body.__abp !== undefined && !body.success) {
-    throw new ApiError('rejected', abpMessage(body.error), {
-      status: response.status,
-      code: body.error?.code != null ? String(body.error.code) : null,
-    });
+    throw new ApiError(
+      response.status >= 500 ? 'server' : 'rejected',
+      abpMessage(body.error),
+      {
+        status: response.status,
+        code: body.error?.code != null ? String(body.error.code) : null,
+      }
+    );
   }
 
   if (!response.ok) {

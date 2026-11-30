@@ -8,6 +8,7 @@ import { TabScreen } from '@/components/ui/TabScreen';
 import { Text } from '@/components/ui/Text';
 import {
   formatNaira,
+  formatNairaOrDash,
   initialsOf,
   KYC_STEPS,
   useAppState,
@@ -262,7 +263,7 @@ function ActiveCoverCard({ policy }: { policy: Policy }) {
         </Text>
         <Pill label="Active" />
       </View>
-      <Text variant="policyAmount">{formatNaira(policy.coverAmount)}</Text>
+      <Text variant="policyAmount">{formatNairaOrDash(policy.coverAmount)}</Text>
       <Text
         variant="caption"
         color="textMuted"

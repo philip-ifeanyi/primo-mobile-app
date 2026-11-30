@@ -24,7 +24,12 @@ export type Policy = {
   name: string;
   underwriter: string;
   policyNumber: string;
-  coverAmount: number;
+  /**
+   * The sum insured. Null where the customer declares none — Health and
+   * Travel both price from the plan and the trip, not from a figure the
+   * customer gives — so anything showing this must handle its absence.
+   */
+  coverAmount: number | null;
   premiumMonthly: number;
   nextDebit: string;
   expires: string;
@@ -160,6 +165,121 @@ export function emptyVehicle(): Vehicle {
   };
 }
 
+/**
+ * Which quote form to show and which endpoint to price against.
+ *
+ * The backend exposes exactly six quote endpoints under Insurance/, and the
+ * Insurance tab offers exactly these six categories, so the mapping is total.
+ * Savings and EducationTarget take an identical payload, which is why they
+ * share one `target` detail object below rather than having one each.
+ */
+export type QuoteKind =
+  | 'motor'
+  | 'health'
+  | 'home'
+  | 'travel'
+  | 'savings'
+  | 'education';
+
+/** Route slug -> quote kind. The slugs come from the Insurance tab's tiles. */
+const QUOTE_KINDS: Record<string, QuoteKind> = {
+  motor: 'motor',
+  health: 'health',
+  home: 'home',
+  travel: 'travel',
+  savings: 'savings',
+  education: 'education',
+};
+
+export function kindForCategory(category: string | null): QuoteKind {
+  return (category && QUOTE_KINDS[category]) || 'motor';
+}
+
+export type TravelDetails = {
+  /**
+   * The country *name*, because that is what TravelQuote's `destination`
+   * takes. The code is kept alongside only to key the picker, since
+   * GetTravelCountries returns both and names are not guaranteed unique.
+   */
+  destination: string | null;
+  destinationCode: string | null;
+  passportNo: string;
+  /** ISO yyyy-mm-dd; sent as `depaturedate` (sic), which is the API's spelling. */
+  departureDate: string | null;
+  arrivalDate: string | null;
+};
+
+export function emptyTravel(): TravelDetails {
+  return {
+    destination: null,
+    destinationCode: null,
+    passportNo: '',
+    departureDate: null,
+    arrivalDate: null,
+  };
+}
+
+/** One insured item inside the home, e.g. a television. */
+export type HomeItem = { itemDesc: string; itemValue: number };
+
+export type HomeDetails = {
+  description: string;
+  location: string;
+  state: string;
+  city: string;
+  buildingValue: number | null;
+  items: HomeItem[];
+};
+
+export function emptyHome(): HomeDetails {
+  return {
+    description: '',
+    location: '',
+    state: '',
+    city: '',
+    buildingValue: null,
+    items: [],
+  };
+}
+
+/**
+ * Shared by SavingsQuote and EducationTargetQuote, whose request bodies are
+ * byte-for-byte the same shape.
+ *
+ * `frequency` is a free-text string on the DTO rather than an enum, so the
+ * UI offers a fixed set and sends the label verbatim.
+ */
+export type TargetDetails = {
+  frequency: string;
+  /** Years of contribution. */
+  duration: number | null;
+  sumAssured: number | null;
+  lifeCover: number | null;
+  criticalIllnessCover: number | null;
+  permanentDisability: number | null;
+};
+
+export function emptyTarget(): TargetDetails {
+  return {
+    frequency: 'Monthly',
+    duration: null,
+    sumAssured: null,
+    lifeCover: null,
+    criticalIllnessCover: null,
+    permanentDisability: null,
+  };
+}
+
+/**
+ * HealthQuote takes only a plan code beyond the signature. The codes are the
+ * product's own `subCodes`, so there is nothing to type — only to choose.
+ */
+export type HealthDetails = { subCode: string | null };
+
+export function emptyHealth(): HealthDetails {
+  return { subCode: null };
+}
+
 /** One row of the "What's covered" list on the quote result. */
 export type CoverLine = { label: string; value: string };
 
@@ -186,7 +306,22 @@ export type PaymentFrequency = 'monthly' | 'one_off';
 export type QuoteState = {
   /** Product being quoted, or null before one is picked. */
   productId: string | null;
+  /**
+   * The route slug the quote was started from ("motor", "travel", ...).
+   *
+   * Carried on the quote so the flow's own screens can send a user back to
+   * the right catalogue when they arrive without a quote. Before this, every
+   * one of those fallbacks was hardcoded to /buy/motor, which dropped a
+   * travel customer into the car shop.
+   */
+  category: string | null;
+  kind: QuoteKind;
   vehicle: Vehicle;
+  travel: TravelDetails;
+  home: HomeDetails;
+  /** Savings and Education both use this. */
+  target: TargetDetails;
+  health: HealthDetails;
   /** Naira, or null while the field is empty. */
   value: number | null;
   bodyType: string | null;
@@ -269,16 +404,7 @@ let state: AppState = {
     },
     notificationsOptIn: true,
   },
-  quote: {
-    productId: null,
-    vehicle: emptyVehicle(),
-    value: null,
-    bodyType: null,
-    signature: '',
-    beneficiary: null,
-    result: null,
-    frequency: 'monthly',
-  },
+  quote: blankQuote(),
   policies: [],
   referrals: {
     code: 'ADA-7K2M',
@@ -376,6 +502,49 @@ export function setQuoteVehicle(patch: Partial<Vehicle>) {
   setQuote({ vehicle: { ...state.quote.vehicle, ...patch } });
 }
 
+export function setQuoteTravel(patch: Partial<TravelDetails>) {
+  setQuote({ travel: { ...state.quote.travel, ...patch } });
+}
+
+export function setQuoteHome(patch: Partial<HomeDetails>) {
+  setQuote({ home: { ...state.quote.home, ...patch } });
+}
+
+export function setQuoteTarget(patch: Partial<TargetDetails>) {
+  setQuote({ target: { ...state.quote.target, ...patch } });
+}
+
+export function setQuoteHealth(patch: Partial<HealthDetails>) {
+  setQuote({ health: { ...state.quote.health, ...patch } });
+}
+
+/**
+ * A quote with nothing filled in.
+ *
+ * One factory for three callers — the initial state and both resets — which
+ * had already drifted apart once before `emptyVehicle` was introduced for
+ * the same reason. With six product shapes to reset instead of one, a new
+ * field has to be added in exactly one place.
+ */
+function blankQuote(): QuoteState {
+  return {
+    productId: null,
+    category: null,
+    kind: 'motor',
+    vehicle: emptyVehicle(),
+    travel: emptyTravel(),
+    home: emptyHome(),
+    target: emptyTarget(),
+    health: emptyHealth(),
+    value: null,
+    bodyType: null,
+    signature: '',
+    beneficiary: null,
+    result: null,
+    frequency: 'monthly',
+  };
+}
+
 /**
  * Clears everything from a previous quote.
  *
@@ -383,16 +552,12 @@ export function setQuoteVehicle(patch: Partial<Vehicle>) {
  * worse, the last premium — a stale `result` would let checkout charge for
  * cover the user is no longer buying.
  */
-export function startQuote(productId: string) {
+export function startQuote(productId: string, category: string) {
   setQuote({
+    ...blankQuote(),
     productId,
-    vehicle: emptyVehicle(),
-    value: null,
-    bodyType: null,
-    signature: '',
-    beneficiary: null,
-    result: null,
-    frequency: 'monthly',
+    category,
+    kind: kindForCategory(category),
   });
 }
 
@@ -404,16 +569,7 @@ export function startQuote(productId: string) {
  * screen cannot land on a live Pay button.
  */
 export function clearQuote() {
-  setQuote({
-    productId: null,
-    vehicle: emptyVehicle(),
-    value: null,
-    bodyType: null,
-    signature: '',
-    beneficiary: null,
-    result: null,
-    frequency: 'monthly',
-  });
+  setQuote(blankQuote());
 }
 
 export function addPolicy(policy: Policy) {
@@ -433,4 +589,9 @@ export function initialsOf(name: string) {
 /** 4200000 -> "₦4,200,000". Regex rather than Intl so it never depends on the JS engine's locale data. */
 export function formatNaira(amount: number) {
   return `₦${String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
+}
+
+/** Same, but an em dash for an amount that genuinely does not exist. */
+export function formatNairaOrDash(amount: number | null) {
+  return amount === null ? '—' : formatNaira(amount);
 }

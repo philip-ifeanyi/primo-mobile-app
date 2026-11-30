@@ -50,6 +50,11 @@ export function formatDayAndMonth(date: Date) {
   return `${date.getDate()} ${MONTHS_LONG[date.getMonth()]}`;
 }
 
+/** Calendar-day arithmetic, which is what these dates are. */
+export function addDays(from: Date, days: number) {
+  return new Date(from.getFullYear(), from.getMonth(), from.getDate() + days);
+}
+
 /** Today at local midnight, so comparisons never trip over the clock. */
 export function today() {
   const now = new Date();

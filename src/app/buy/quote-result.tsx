@@ -3,6 +3,7 @@ import { FlowHeader } from '@/components/buy/FlowHeader';
 import { Button } from '@/components/ui/Button';
 import { Text } from '@/components/ui/Text';
 import { formatNaira, useAppState } from '@/state/app';
+import { catalogueHref } from '@/state/buy-routes';
 import { formatShortDate } from '@/state/dates';
 import { colors, fonts, radius, sizes } from '@/theme';
 import { Redirect, useRouter } from 'expo-router';
@@ -12,9 +13,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 export default function QuoteResult() {
   const router = useRouter();
   const result = useAppState((state) => state.quote.result);
+  const category = useAppState((state) => state.quote.category);
 
   // No premium means the pricing step was skipped or the quote was reset.
-  if (!result) return <Redirect href="/buy/motor" />;
+  if (!result) return <Redirect href={catalogueHref(category)} />;
 
   return (
     <SafeAreaView

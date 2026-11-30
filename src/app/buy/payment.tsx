@@ -6,6 +6,7 @@ import {
   type PaymentSdkEvent,
 } from '@/components/buy/PaymentSdk';
 import { useAppState } from '@/state/app';
+import { catalogueHref } from '@/state/buy-routes';
 import { amountDue, issuePolicyForPaidQuote } from '@/state/buy-service';
 import { shortBankName } from '@/state/kyc-service';
 import { colors } from '@/theme';
@@ -119,7 +120,7 @@ export default function Payment() {
     Alert.alert('Payment unavailable', message);
   }, []);
 
-  if (!quote.result) return <Redirect href="/buy/motor" />;
+  if (!quote.result) return <Redirect href={catalogueHref(quote.category)} />;
 
   const tokens = peekTokens();
   if (!tokens) return <Redirect href="/auth/login" />;
